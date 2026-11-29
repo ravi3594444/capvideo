@@ -86,7 +86,6 @@ function VideoCaptionOverlay({ videoRef, videoUrl, captions, styleConfig, styleP
         previousCue={styleConfig.pageLayout === 'stack' ? findPreviousCaption(captions, cue) : null}
         currentTime={previewCue ? cue.start + (cue.end - cue.start) * 0.55 : time}
         config={styleConfig}
-        fitHeight
         onEdit={cue === STYLE_PREVIEW_SAMPLE ? undefined : onSelectCueForEdit}
       />
       {previewCue && <span className="pointer-events-none absolute right-2 top-2 z-[2] rounded bg-black/75 px-2 py-1 text-[11px] text-white">
@@ -248,7 +247,7 @@ export function VideoStage({
                 <h2 className="workspace-section-title">Preview</h2>
               </CardTitle>
               <CardDescription className="text-xs tabular-nums mt-0.5">
-                {previewLabel ? `Auditioning: ${previewLabel}` : fileInfo}
+                {previewLabel ? `Previewing ${previewLabel}` : fileInfo}
               </CardDescription>
             </div>
             {videoUrl && (

@@ -434,7 +434,7 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   {
     id: 'pack-editorial',
     label: 'Editorial Clean',
-    subtitle: 'Zero background box · Stackable stacked phrasing',
+    subtitle: 'Clean text with the previous phrase above it',
     apply: {
       style: 'st-minimal',
       fontFamily: 'manrope',
@@ -575,6 +575,9 @@ export const ENTRANCE_EFFECT_OPTIONS: { id: EntranceEffect; label: string }[] = 
   { id: 'neonPulse', label: 'Neon pulse' },
 ];
 
+const DEPTH_DRIFT = 0.05;
+const HERO_PUNCH = 0.48;
+
 export function getCaptionBlockMotion(
   style: CaptionStyle, cue: CaptionCue, time: number, spotlightAuto = true,
 ) {
@@ -584,7 +587,7 @@ export function getCaptionBlockMotion(
 
   const cueProgress = Math.max(0, Math.min(1, (time - cue.start) / Math.max(0.1, cue.end - cue.start)));
   if (style === 'st-behind-subject') {
-    return { fontScale: 1.95, blockScale: 1, shift: 0.05 * (1 - 2 * cueProgress) };
+    return { fontScale: 1.95, blockScale: 1, shift: DEPTH_DRIFT * (1 - 2 * cueProgress) };
   }
 
   const words = cue.text.trim().split(/\s+/);
@@ -595,7 +598,7 @@ export function getCaptionBlockMotion(
   const clock = getCaptionWordClock(cue, time, words);
   const progress = Math.min(1, Math.max(0, clock.elapsed) / Math.max(0.12, Math.min(0.36, clock.duration)));
   const punch = clock.index === beat ? Math.sin(Math.PI * progress) : 0;
-  return { fontScale: 1.2, blockScale: 1 + 0.48 * punch, shift: 0 };
+  return { fontScale: 1.2, blockScale: 1 + HERO_PUNCH * punch, shift: 0 };
 }
 
 export function resolveEffectiveReveal(config: StyleConfig): RevealMode {
@@ -637,30 +640,6 @@ export function getCaptionHeadlineIndex(
     if (index >= 0) return index;
   }
   return -1;
-}
-
-export function getCaptionWordRows(words: string[], headlineIndex: number, wordsPerRow: number) {
-  const indexed = words.map((word, index) => ({ word, index }));
-  const groups = headlineIndex < 0 ? [indexed] : [
-    indexed.slice(0, headlineIndex),
-    indexed.slice(headlineIndex, headlineIndex + 1),
-    indexed.slice(headlineIndex + 1),
-  ];
-  const rows: (typeof indexed)[] = [];
-  for (const group of groups) {
-    for (let i = 0; i < group.length; i += wordsPerRow) rows.push(group.slice(i, i + wordsPerRow));
-  }
-  return rows;
-}
-
-export function getCaptionDisplayRows(config: StyleConfig, words: string[], headlineIndex: number) {
-  const explicitSize = Number(config.wordsPerPage);
-  if (config.style === 'st-behind-subject' && !explicitSize && words.length <= 6) {
-    const indexed = words.map((word, index) => ({ word, index }));
-    const split = Math.floor(words.length / 2);
-    return split > 0 ? [indexed.slice(0, split), indexed.slice(split)] : [indexed];
-  }
-  return getCaptionWordRows(words, headlineIndex, explicitSize || (config.style === 'st-behind-subject' ? 3 : 4));
 }
 
 export function getDepthRowAppearance(style: CaptionStyle, row: number, accentColor: string) {
@@ -1348,10 +1327,7 @@ export function getWordVisualSpec(opts: {
 
   // Axis 2: Deterministic Frame-Time Entrance Effect
   const wordDuration = Math.max(0.18, cueDurationSec);
-  const progress =
-    cueElapsedSec <= 0.001
-      ? 1
-      : Math.max(0, Math.min(1, cueElapsedSec / Math.min(0.32, wordDuration * 0.55)));
+  const progress = Math.max(0, Math.min(1, cueElapsedSec / Math.min(0.32, wordDuration * 0.55)));
   const easeOut = 1 - Math.pow(1 - progress, 3);
 
   if (effect === 'fadeIn') {
@@ -1383,18 +1359,18 @@ export function getWordVisualSpec(opts: {
   } else if (effect === 'typewriter') {
     if (isFuture) {
       spec.opacity = Math.min(spec.opacity, 0.22);
-    } else if (isOn && cueElapsedSec > 0.001 && cueElapsedSec < 0.35) {
+    } else if (isOn && cueElapsedSec < 0.35) {
       const charCount = Math.max(1, Math.ceil(spec.displayText.length * Math.min(1, progress * 1.15)));
       spec.displayText = spec.displayText.slice(0, charCount);
     }
   } else if (effect === 'scramble') {
-    if (isOn && cueElapsedSec > 0.001 && progress < 0.85) {
+    if (isOn && progress < 0.85) {
       const lockProgress = isPast ? 1 : isOn ? Math.min(1, progress + 0.3) : Math.min(1, progress);
       const tickSeed = Math.floor(currentTimeSec * 18) + wordIndex * 13;
       spec.displayText = scrambleString(spec.displayText, lockProgress, tickSeed);
     }
   } else if (effect === 'glitch') {
-    if (cueElapsedSec > 0.001 && (progress < 0.7 || isOn)) {
+    if (progress < 0.7 || isOn) {
       const jitterSeed = Math.sin((currentTimeSec * 31 + wordIndex * 17) * 2.1);
       spec.glitchDxPx = Math.round(jitterSeed * 3.5);
       spec.glitchColorShift = true;
@@ -1637,6 +1613,157 @@ export function getWordVerticalPadding(width: number, height: number, scale: num
   const rotatedHeight = Math.abs(Math.sin(rotation * Math.PI / 180)) * width;
   const extension = (Math.max(0, scale - 1) * height + rotatedHeight * scale) / 2;
   return { above: Math.max(0, extension - offsetY), below: Math.max(0, extension + offsetY) };
+}
+
+export const CAPTION_LAYOUT = {
+  safeWidth: 0.88,
+  lineGap: 0.12,
+  wordPadding: 0.12,
+  backdropPaddingX: 0.45,
+  backdropPaddingY: 0.23,
+  previousHeight: 1.12,
+};
+
+export function getCaptionFrameFit(config: StyleConfig, contentWidth: number, contentHeight: number, frameWidth: number, frameHeight: number) {
+  const scale = config.style === 'st-hero-moment' ? 1 + HERO_PUNCH : 1;
+  const drift = config.style === 'st-behind-subject' ? 2 * DEPTH_DRIFT : 0;
+  const safeWidth = frameWidth * (CAPTION_LAYOUT.safeWidth - drift);
+  const safeHeight = frameHeight * getCaptionPlacement(config).safeHeight;
+  const fit = getCaptionFit(contentWidth * scale, contentHeight * scale, safeWidth, safeHeight, clampTextHeight(config.textHeight) / 100);
+  return { ...fit, previousWidth: Math.min(frameWidth * CAPTION_LAYOUT.safeWidth, safeWidth / Math.max(0.001, fit.x * scale)) };
+}
+
+interface CaptionLayoutWord {
+  word: string;
+  index: number;
+  width: number;
+  height: number;
+}
+
+interface CaptionLayoutRow {
+  words: CaptionLayoutWord[];
+  width: number;
+  height: number;
+}
+
+interface CaptionLayoutPage {
+  firstWordIndex: number;
+  start: number;
+  end: number;
+  rows: CaptionLayoutRow[];
+}
+
+interface CaptionLayout {
+  pages: CaptionLayoutPage[];
+  headlineIndex: number;
+  keywords: string[];
+}
+
+// Size the unchanging slots around the full word and its active styling so
+// timing, animated scale, and partially revealed letters cannot move a line break.
+export function createCaptionLayout(
+  cue: CaptionCue,
+  config: StyleConfig,
+  safeWidthEm: number,
+  measureText: (text: string, font: string) => number,
+): CaptionLayout {
+  const words = cue.text.trim().split(/\s+/).filter(Boolean);
+  const revealMode = resolveEffectiveReveal(config);
+  const effect = resolveEffectiveEffect(config);
+  const spotlightAuto = config.spotlightAuto ?? true;
+  const keywords = getCaptionSpotlightWords(cue, spotlightAuto);
+  const headlineIndex = getCaptionHeadlineIndex(cue, words, config.style, effect, spotlightAuto);
+  const slots = words.map((word, index) => {
+    let width = 0;
+    let height = 1.27;
+    for (const activeWordIndex of [index, index - 1, index + 1]) {
+      const spec = getWordVisualSpec({
+        ...config,
+        word,
+        wordIndex: index,
+        activeWordIndex,
+        revealMode,
+        effect,
+        cueElapsedSec: 1,
+        wordElapsedSec: 0.06,
+        wordDurationSec: 0.24,
+        isSpotlightKey: keywords.includes(normalizeToken(word)),
+        isHeadlineWord: index === headlineIndex,
+      });
+      const textWidth = measureText(spec.displayText, `${spec.fontStyle} ${spec.fontWeight} 100px ${spec.fontCss}`);
+      const baseWidth = textWidth + CAPTION_LAYOUT.wordPadding * 2;
+      const scale = Math.max(1, spec.scale) * (effect === 'scaleUp' ? 1.14 : effect === 'neonPulse' ? 1.09 : 1);
+      const rotation = Math.abs(spec.rotateDeg) + (effect === 'flipUp' ? 5 : 0);
+      const offset = Math.abs(spec.translateYEm) + (effect === 'maskSlide' ? 0.25 : 0);
+      const rotationWidth = Math.sin(rotation * Math.PI / 180) * 1.27;
+      const spacing = getWordVerticalPadding(baseWidth, 1.27, scale, offset, rotation);
+      width = Math.max(width, (baseWidth + rotationWidth) * scale);
+      height = Math.max(height, 1.27 + 2 * Math.max(spacing.above, spacing.below));
+    }
+    return { word, index, width, height };
+  });
+
+  const pageSize = revealMode === 'pop' ? 1 : Number(config.wordsPerPage) || 4;
+  const isDepth = config.style === 'st-behind-subject';
+  const stack = config.pageLayout === 'stack';
+  const gap = clampWordSpacing(config.wordSpacing);
+  const backdrop = getCaptionContainerSpec(config.style, effect, config.accentColor).hasFullLineBackdrop;
+  const availableWidth = safeWidthEm - (backdrop ? 2 * CAPTION_LAYOUT.backdropPaddingX : 0);
+  const makeRow = (rowWords: CaptionLayoutWord[], rowIndex: number): CaptionLayoutRow => {
+    const { scale } = getDepthRowAppearance(config.style, rowIndex, config.accentColor);
+    return {
+      words: rowWords,
+      width: (rowWords.reduce((sum, word) => sum + word.width, 0) + gap * (rowWords.length - 1)) * scale,
+      height: Math.max(...rowWords.map(word => word.height)) * scale,
+    };
+  };
+  const timed = getTimedCaptionWords(cue, words);
+  const duration = Math.max(0.1, cue.end - cue.start);
+  const wordStart = (index: number) => index === 0 ? cue.start : index >= words.length ? cue.end
+    : timed?.[index]?.start ?? cue.start + (index / words.length) * duration;
+
+  const pages: CaptionLayoutPage[] = [];
+  for (let firstWordIndex = 0; firstWordIndex < slots.length;) {
+    const remaining = slots.length - firstWordIndex;
+    const size = remaining === pageSize + 1 && pageSize > 2 ? pageSize - 1 : pageSize;
+    const pageWords = slots.slice(firstWordIndex, firstWordIndex + size);
+    const fullRow = makeRow(pageWords, 0);
+    let rows = [fullRow];
+    if (!stack && pageWords.length > 1) {
+      if (isDepth && !Number(config.wordsPerPage)) {
+        const split = Math.floor(pageWords.length / 2);
+        rows = [makeRow(pageWords.slice(0, split), 0), makeRow(pageWords.slice(split), 1)];
+      } else if (fullRow.width > availableWidth) {
+        let bestWidth = Infinity;
+        for (let split = 1; split < pageWords.length; split++) {
+          const first = makeRow(pageWords.slice(0, split), 0);
+          const second = makeRow(pageWords.slice(split), 1);
+          const width = Math.max(first.width, second.width);
+          if (width < bestWidth) {
+            bestWidth = width;
+            rows = [first, second];
+          }
+        }
+      }
+    }
+    const nextWordIndex = firstWordIndex + pageWords.length;
+    pages.push({ firstWordIndex, start: wordStart(firstWordIndex), end: wordStart(nextWordIndex), rows });
+    firstWordIndex = nextWordIndex;
+  }
+  return { pages, headlineIndex, keywords };
+}
+
+export function getActiveCaptionPage(layout: CaptionLayout, activeWordIndex: number): CaptionLayoutPage | undefined {
+  for (let i = layout.pages.length - 1; i >= 0; i--) {
+    if (layout.pages[i].firstWordIndex <= activeWordIndex) return layout.pages[i];
+  }
+  return undefined;
+}
+
+export function getPreviousCaptionPage(layout: CaptionLayout, page: CaptionLayoutPage, previousLayout?: CaptionLayout): string {
+  const index = layout.pages.indexOf(page);
+  const previous = index > 0 ? layout.pages[index - 1] : previousLayout?.pages.at(-1);
+  return previous?.rows.flatMap(row => row.words.map(({ word }) => word)).join(' ') ?? '';
 }
 
 export function findPreviousCaption(captions: CaptionCue[], activeCue: CaptionCue | null): CaptionCue | null {

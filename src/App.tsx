@@ -857,7 +857,7 @@ function StudioApp() {
                     aspect={aspect}
                     captions={captions}
                     styleConfig={stageStyleConfig}
-                    stylePreviewCue={isCompact && mobilePane === 'preview' ? null : stylePreviewCue}
+                    stylePreviewCue={previewStyleState && !(isCompact && mobilePane === 'preview') ? stylePreviewCue : null}
                     previewLabel={previewStyleState?.label ?? null}
                     improveAudio={improveAudio}
                     noiseStrength={noiseStrength}
@@ -973,7 +973,6 @@ function StudioApp() {
 
                   <InspectorPanel tab="style" activeTab={inspectorTab}>
                     <StylePanel
-                      videoUrl={videoUrl}
                       styleConfig={styleConfig}
                       previewConfig={previewStyleState?.config ?? null}
                       previewLabel={previewStyleState?.label ?? null}

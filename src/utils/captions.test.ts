@@ -10,6 +10,7 @@ import {
   clampVerticalPosition,
   commitCaptionHistory,
   createCaptionHistory,
+  createCaptionLayout,
   createNextCue,
   CURATED_PRESET_PACKS,
   DEFAULT_STYLE_CONFIG,
@@ -19,17 +20,18 @@ import {
   formatSec,
   formatSrtTime,
   getActiveWordIndex,
+  getActiveCaptionPage,
   getCaptionWordClock,
   getCaptionBlockMotion,
-  getCaptionDisplayRows,
   getCaptionFit,
+  getCaptionFrameFit,
   getCaptionFontStack,
   getCaptionPlacement,
   getCaptionTimelineLayout,
   getDepthRowAppearance,
   getCaptionContainerSpec,
   getCaptionHeadlineIndex,
-  getCaptionWordRows,
+  getPreviousCaptionPage,
   getWordVisualSpec,
   getWordVerticalPadding,
   mergeCaptionWithNext,
@@ -42,6 +44,8 @@ import {
   undoCaptionHistory,
 } from './captions';
 import { parseStudioDraft, serializeStudioDraft } from './draftStorage';
+
+const measureCaptionTestText = (text: string) => text.length * 0.5;
 
 test('formatSec and formatSrtTime format timestamps accurately', () => {
   assert.equal(formatSec(12.34), '12.3s');
@@ -231,7 +235,11 @@ test('curated headline, outline, and label treatments resolve from saved style s
   const words = cue.text.split(' ');
   const headline = settings('pack-headline-beat');
   const index = getCaptionHeadlineIndex(cue, words, headline.style, headline.effect ?? 'none');
-  assert.deepEqual(getCaptionWordRows(words, index, 4).map(row => row.map(item => item.word)), [['Make', 'every'], ['word'], ['count.']]);
+  const layout = createCaptionLayout(cue, headline, 30, measureCaptionTestText);
+  assert.equal(index, 2);
+  assert.equal(layout.headlineIndex, index);
+  assert.deepEqual(layout.pages.flatMap(page => page.rows.flatMap(row => row.words.map(item => item.word))), words);
+  assert.ok(layout.pages.every(page => page.rows.length <= 2));
   const comic = settings('pack-comic-beat');
   const comicWord = getWordVisualSpec({ ...comic, word: 'word', wordIndex: 2, activeWordIndex: 2 });
   assert.equal(comicWord.outlineColor, '#ffffff');
@@ -532,8 +540,8 @@ test('animated words reserve room above and below their line', () => {
 test('depth captions drift as a large, two-tone stack and hero motion follows a marked word', () => {
   const cue = { id: 'test', text: 'Captions behind subjects', keyWords: ['behind'], start: 0, end: 3 };
   const config = { ...DEFAULT_STYLE_CONFIG, style: 'st-behind-subject' as const };
-  const rows = getCaptionDisplayRows(config, cue.text.split(' '), -1);
-  assert.deepEqual(rows.map(row => row.map(({ word }) => word)), [['Captions'], ['behind', 'subjects']]);
+  const { pages: [{ rows }] } = createCaptionLayout(cue, config, 20, measureCaptionTestText);
+  assert.deepEqual(rows.map(row => row.words.map(({ word }) => word)), [['Captions'], ['behind', 'subjects']]);
   assert.equal(getDepthRowAppearance(config.style, 1, '#e7fa69').color, '#e7fa69');
   const start = getCaptionBlockMotion(config.style, cue, 0);
   const end = getCaptionBlockMotion(config.style, cue, 3);
@@ -542,4 +550,41 @@ test('depth captions drift as a large, two-tone stack and hero motion follows a 
   assert.equal(getCaptionBlockMotion('st-hero-moment', cue, 0.2).blockScale, 1);
   assert.ok(getCaptionBlockMotion('st-hero-moment', cue, 1.18).blockScale > 1.4);
   assert.equal(getCaptionBlockMotion('st-hero-moment', cue, 2.18).blockScale, 1);
+  const heroFit = getCaptionFrameFit({ ...config, style: 'st-hero-moment' }, 290, 91, 300, 534);
+  assert.ok(290 * heroFit.x * 1.48 <= 300 * 0.88 + 0.001);
+  const depthFit = getCaptionFrameFit(config, 290, 91, 300, 534);
+  assert.ok(290 * depthFit.x / 2 + 300 * 0.05 <= 300 * 0.44 + 0.001);
+});
+
+test('long cues turn into timed phrases of at most two rows, with a compact tail', () => {
+  const cue = { id: 'long', start: 2, end: 11, text: 'One two three four five six seven eight nine' };
+  const layout = createCaptionLayout(cue, DEFAULT_STYLE_CONFIG, 4, measureCaptionTestText);
+  assert.deepEqual(layout.pages.map(page => [page.start, page.end]), [[2, 6], [6, 9], [9, 11]]);
+  assert.deepEqual(layout.pages.map(page => page.rows.flatMap(row => row.words.map(item => item.word))), [
+    ['One', 'two', 'three', 'four'], ['five', 'six', 'seven'], ['eight', 'nine'],
+  ]);
+  assert.ok(layout.pages.every(page => page.rows.length === 2));
+  assert.equal(getActiveCaptionPage(layout, getActiveWordIndex(cue, 8.8)), layout.pages[1]);
+});
+
+test('stack uses one previous phrase and one current row, while pop follows source word timing', () => {
+  const cue = {
+    id: 'timed', start: 2, end: 6, text: 'One two three four',
+    wordTiming: [
+      { text: 'One', start: 0, end: 0.15 }, { text: 'two', start: 0.2, end: 0.55 },
+      { text: 'three', start: 0.625, end: 0.7 }, { text: 'four', start: 0.75, end: 1 },
+    ],
+  };
+  const config = { ...DEFAULT_STYLE_CONFIG, wordsPerPage: '2', pageLayout: 'stack' } as const;
+  const stack = createCaptionLayout(cue, config, 3, measureCaptionTestText);
+  const previous = createCaptionLayout({ ...cue, text: 'The phrase before this' }, config, 3, measureCaptionTestText);
+  assert.ok(stack.pages.every(page => page.rows.length === 1));
+  assert.equal(stack.pages[1].start, 4.5);
+  assert.equal(getPreviousCaptionPage(stack, stack.pages[0], previous), 'before this');
+  assert.equal(getPreviousCaptionPage(stack, stack.pages[1], previous), 'One two');
+
+  const pop = createCaptionLayout(cue, { ...config, revealMode: 'pop' }, 3, measureCaptionTestText);
+  assert.equal(pop.pages.length, 4);
+  const page = getActiveCaptionPage(pop, getActiveWordIndex(cue, 4.51));
+  assert.deepEqual(page?.rows[0].words.map(item => item.word), ['three']);
 });

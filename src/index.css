@@ -125,11 +125,13 @@
   font-family: 'Manrope', system-ui, sans-serif;
   font-weight: 800;
   line-height: 1.16;
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .cap-content {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   transform: translateX(var(--caption-shift, 0%)) scale(
     calc(var(--caption-fit-x, 1) * var(--caption-block-scale, 1)),
     calc(var(--caption-fit-y, 1) * var(--caption-block-scale, 1))
@@ -137,24 +139,33 @@
   transform-origin: center var(--caption-origin, 100%);
 }
 
-.cap-previous { margin-bottom: .21em; font-size: .76em; }
+.cap-previous {
+  width: 100%;
+  font-size: .76em;
+  line-height: calc(1.12 / .76);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: rgb(255 255 255 / 60%);
+  text-shadow: 0 2px 5px rgb(0 0 0 / 85%);
+}
 
 .cap-rows {
-  display: inline-flex;
+  display: flex;
   flex-direction: column;
   align-items: center;
-  max-width: 100%;
-  gap: .12em;
 }
 
 .cap-row {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+}
+
+.cap-word-slot {
+  display: flex;
+  flex: none;
   justify-content: center;
-  align-items: baseline;
-  max-width: 100%;
-  column-gap: var(--caption-word-gap, .26em);
-  row-gap: .10em;
 }
 
 .cap-overlay .cap-line-backdrop {
@@ -164,13 +175,15 @@
 }
 
 .cap-overlay .w {
-  display: inline-block;
+  flex: none;
   padding: .055em .12em;
-  max-inline-size: 100%;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   border-radius: .22em;
+}
+
+.cap-overlay button.w {
+  pointer-events: auto;
   cursor: pointer;
-  transition: transform 0.13s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.13s ease, color 0.13s ease, opacity 0.13s ease;
 }
 
 .st-minimal .w,
@@ -181,7 +194,6 @@
 }
 
 .st-cinema .w {
-  padding: .035em .13em;
   text-shadow: none;
 }
 
@@ -191,7 +203,6 @@
 }
 
 .st-hormozi .w {
-  letter-spacing: 0.015em;
   -webkit-text-stroke: .095em #000;
   paint-order: stroke fill;
   text-shadow: 0 .08em .14em #0009;
@@ -234,12 +245,6 @@
 
 .st-neon .w {
   text-shadow: 0 0 6px currentColor, 0 0 14px currentColor, 2px 0 0 #000, -2px 0 0 #000, 0 2px 0 #000, 0 -2px 0 #000;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cap-overlay .w {
-    transition: none;
-  }
 }
 
 @theme inline {
@@ -434,15 +439,7 @@ textarea {
   pointer-events: none;
 }
 
-.st-behind-subject .cap-row {
-  flex-wrap: nowrap;
-  width: max-content;
-  max-width: none;
-}
-
 .st-behind-subject .w {
-  max-inline-size: none;
-  white-space: nowrap;
   text-shadow: 0 2px 5px #0008;
 }
 

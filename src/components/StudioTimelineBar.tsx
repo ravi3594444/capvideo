@@ -173,7 +173,7 @@ export function StudioTimelineBar({
         <div className="flex flex-wrap items-center gap-3 text-xs min-w-0">
           {previewLabel ? (
             <span className="font-semibold text-foreground truncate max-w-[260px]">
-              Previewing: {previewLabel} · Click card to apply
+              Previewing {previewLabel}
             </span>
           ) : activeCue ? (
             <button

@@ -109,8 +109,6 @@
   padding-inline: 6%;
   pointer-events: none;
 }
-.gallery-template-art .cap-overlay .w { transition: none; }
-
 .gallery-template-info,
 .gallery-draft {
   display: flex;
