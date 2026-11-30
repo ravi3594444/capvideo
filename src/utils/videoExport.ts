@@ -1,19 +1,18 @@
 import {
-  clampTextHeight,
+  CAPTION_LAYOUT,
   clampWordSpacing,
+  createCaptionLayout,
   findActiveCaption,
   findPreviousCaption,
-  getCaptionWordClock,
+  getActiveCaptionPage,
   getCaptionBlockMotion,
-  getCaptionSpotlightWords,
   getCaptionContainerSpec,
-  getCaptionHeadlineIndex,
-  getCaptionDisplayRows,
-  getCaptionFit,
+  getCaptionFrameFit,
   getCaptionPlacement,
+  getCaptionWordClock,
   getDepthRowAppearance,
+  getPreviousCaptionPage,
   getWordVisualSpec,
-  getWordVerticalPadding,
   isNegativeEmphasisWord,
   normalizeToken,
   resolveEffectiveEffect,
@@ -23,6 +22,25 @@ import {
   type StyleConfig,
 } from './captions';
 import type { AudioGraphHandle, NoiseCleanStrength } from './audioEngine';
+
+export const VIDEO_EXPORT_DIMENSIONS = {
+  r916: [540, 960],
+  r11: [720, 720],
+  r169: [960, 540],
+} as const satisfies Record<AspectRatio, readonly [number, number]>;
+
+const WEBM_RECORDING_TYPES = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+
+function getWebMRecordingType() {
+  return typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement !== 'undefined'
+    && typeof HTMLCanvasElement.prototype.captureStream === 'function'
+    ? WEBM_RECORDING_TYPES.find(type => MediaRecorder.isTypeSupported(type))
+    : undefined;
+}
+
+export function canExportWebM() {
+  return Boolean(getWebMRecordingType());
+}
 
 export interface ExportOptions {
   video: HTMLVideoElement;
@@ -59,21 +77,18 @@ export async function exportBurnedInWebM(
     onProgress,
   } = opts;
 
-  if (typeof MediaRecorder === 'undefined') {
-    throw new Error('This browser cannot record video via MediaRecorder. Use the .srt export instead.');
+  const mimeType = getWebMRecordingType();
+  if (!mimeType) {
+    throw new Error('This browser cannot export WebM video. You can still download subtitles below.');
   }
 
-  const dims: Record<AspectRatio, [number, number]> = {
-    r916: [540, 960],
-    r11: [720, 720],
-    r169: [960, 540],
-  };
-  const [width, height] = dims[aspect];
+  const [width, height] = VIDEO_EXPORT_DIMENSIONS[aspect];
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Could not initialize export canvas.');
+  await document.fonts.ready;
 
   let foreground: { mask: ReturnType<typeof import('./subjectMask').createSubjectMask>; ctx: CanvasRenderingContext2D } | undefined;
   if (styleConfig.style === 'st-behind-subject') {
@@ -107,11 +122,6 @@ export async function exportBurnedInWebM(
       throw new Error('Behind Subject could not load its person mask. Try another browser or choose a different caption style.');
     }
   }
-
-  const mime =
-    ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) =>
-      MediaRecorder.isTypeSupported(m)
-    ) || '';
 
   const streams: MediaStream[] = [canvas.captureStream(30)];
   let usedCleanAudio = false;
@@ -208,10 +218,7 @@ export async function exportBurnedInWebM(
   const combined = new MediaStream();
   streams.forEach((s) => s.getTracks().forEach((t) => combined.addTrack(t)));
 
-  const recorder = new MediaRecorder(
-    combined,
-    mime ? { mimeType: mime, videoBitsPerSecond: 2500000 } : { videoBitsPerSecond: 2500000 }
-  );
+  const recorder = new MediaRecorder(combined, { mimeType, videoBitsPerSecond: 2500000 });
   const chunks: Blob[] = [];
   recorder.ondataavailable = (e) => {
     if (e.data.size) chunks.push(e.data);
@@ -223,17 +230,35 @@ export async function exportBurnedInWebM(
   const pageLayout = styleConfig.pageLayout ?? 'replace';
   const useDifference = styleConfig.blendMode === 'difference';
   const containerSpec = getCaptionContainerSpec(styleConfig.style, effectiveEffect, styleConfig.accentColor);
-  const safeWidth = canvas.width * 0.88;
+  const safeWidth = canvas.width * CAPTION_LAYOUT.safeWidth;
   const placement = getCaptionPlacement(styleConfig);
-  const safeHeight = canvas.height * placement.safeHeight;
-  const heightScale = clampTextHeight(styleConfig.textHeight) / 100;
+  const layouts = new Map<CaptionCue, ReturnType<typeof createCaptionLayout>>();
+
+  const getLayout = (cue: CaptionCue, fontPx: number) => {
+    let layout = layouts.get(cue);
+    if (!layout) {
+      layout = createCaptionLayout(cue, styleConfig, safeWidth / fontPx, (text, font) => {
+        ctx.font = font;
+        return ctx.measureText(text).width / 100;
+      });
+      layouts.set(cue, layout);
+    }
+    return layout;
+  };
 
   let maskPending = false;
   let lastMaskTime = -Infinity;
   let animation = 0;
   let timer: number | undefined;
   let failExport: (error: Error) => void;
+  const wasConnected = video.isConnected;
+  const sourceUrl = video.src;
+  const playbackInterrupted = () => video.error || (wasConnected && !video.isConnected) || video.src !== sourceUrl;
   const drawFrame = () => {
+    if (playbackInterrupted()) {
+      failExport(new Error('Video export stopped because the clip was closed or changed.'));
+      return;
+    }
     const vw = video.videoWidth || 16;
     const vh = video.videoHeight || 9;
     const scale = Math.max(canvas.width / vw, canvas.height / vh);
@@ -245,86 +270,31 @@ export async function exportBurnedInWebM(
 
     const cue = findActiveCaption(captions, video.currentTime);
     if (cue) {
-      const block = getCaptionBlockMotion(styleConfig.style, cue, video.currentTime, spotlightAuto);
-      const fontPx = Math.round(styleConfig.fontSize * block.fontScale * (canvas.width / 340));
-      const backdropPadX = containerSpec.hasFullLineBackdrop ? fontPx * 0.45 : 0;
-      const backdropPadY = containerSpec.hasFullLineBackdrop ? fontPx * 0.23 : 0;
-      const wordGapPx = fontPx * clampWordSpacing(styleConfig.wordSpacing);
-      const lineGap = fontPx * 0.12;
-      const words = cue.text.trim().split(/\s+/).filter(Boolean);
-      const { index: on, elapsed: wordElapsedSec, duration: wordDurationSec } = getCaptionWordClock(cue, video.currentTime, words);
-      const keywords = getCaptionSpotlightWords(cue, spotlightAuto);
-      const cueElapsed = Math.max(0, video.currentTime - cue.start);
-      const cueDuration = Math.max(0.2, cue.end - cue.start);
+      const currentTime = video.currentTime;
+      const block = getCaptionBlockMotion(styleConfig.style, cue, currentTime, spotlightAuto);
+      const fontPx = styleConfig.fontSize * block.fontScale * canvas.width / 340;
+      const backdropPadX = containerSpec.hasFullLineBackdrop ? fontPx * CAPTION_LAYOUT.backdropPaddingX : 0;
+      const backdropPadY = containerSpec.hasFullLineBackdrop ? fontPx * CAPTION_LAYOUT.backdropPaddingY : 0;
+      const lineGap = fontPx * CAPTION_LAYOUT.lineGap;
+      const { index: on, elapsed: wordElapsedSec, duration: wordDurationSec } = getCaptionWordClock(cue, currentTime);
+      const layout = getLayout(cue, fontPx);
+      const page = getActiveCaptionPage(layout, on);
+      const rows = page?.rows ?? [];
+      const cueElapsed = Math.max(0, currentTime - (page?.start ?? cue.start));
+      const cueDuration = Math.max(0.2, (page?.end ?? cue.end) - (page?.start ?? cue.start));
       ctx.textBaseline = 'middle';
 
-      const prevCue =
-        pageLayout === 'stack' && effectiveReveal !== 'pop'
-          ? findPreviousCaption(captions, cue)
-          : null;
-
-      const headlineIndex = getCaptionHeadlineIndex(cue, words, styleConfig.style, effectiveEffect, spotlightAuto);
-      const lines = effectiveReveal === 'pop'
-        ? words[on] ? [[{ word: words[on], index: on }]] : []
-        : getCaptionDisplayRows(styleConfig, words, headlineIndex);
-
-      const lineSpecs = lines.map((line, rowIndex) =>
-        line
-          .map(({ word, index: gi }) => {
-            const spec = getWordVisualSpec({
-              style: styleConfig.style,
-              fontFamily: styleConfig.fontFamily,
-              word,
-              wordIndex: gi,
-              activeWordIndex: on,
-              accentColor: styleConfig.accentColor,
-              revealMode: effectiveReveal,
-              effect: effectiveEffect,
-              cueElapsedSec: cueElapsed,
-              cueDurationSec: cueDuration,
-              wordElapsedSec,
-              wordDurationSec,
-              isSpotlightKey: keywords.includes(normalizeToken(word)),
-              isHeadlineWord: gi === headlineIndex,
-              isNegative: isNegativeEmphasisWord(word),
-              currentTimeSec: video.currentTime,
-            });
-            if (spec.isHidden) return null;
-            const depth = getDepthRowAppearance(styleConfig.style, rowIndex, styleConfig.accentColor);
-            spec.color = depth.color ?? spec.color;
-            const px = Math.round(fontPx * spec.scale * depth.scale);
-            ctx.font = `${spec.fontStyle} ${spec.fontWeight} ${px}px ${spec.fontCss}`;
-            const textWidth = ctx.measureText(spec.displayText).width;
-            const padding = px * 0.12;
-            const width = textWidth + padding * 2;
-            const spacing = getWordVerticalPadding(width, px * 1.24, 1, spec.translateYEm * fontPx, spec.rotateDeg);
-            return { spec, px, textWidth, padding, width, above: px * .62 + spacing.above, below: px * .62 + spacing.below };
-          })
-          .filter((item): item is NonNullable<typeof item> => item !== null)
-      );
-
-      const availableWidth = safeWidth - backdropPadX * 2;
-      const rows = lineSpecs.flatMap(words => {
-        const wrapped: { words: typeof words; width: number; above: number; below: number }[] = [];
-        for (const word of words) {
-          let row = wrapped[wrapped.length - 1];
-          if (!row || (!foreground && row.width + wordGapPx + word.width > availableWidth)) {
-            row = { words: [], width: 0, above: 0, below: 0 };
-            wrapped.push(row);
-          }
-          row.width += (row.words.length ? wordGapPx : 0) + word.width;
-          row.above = Math.max(row.above, word.above);
-          row.below = Math.max(row.below, word.below);
-          row.words.push(word);
-        }
-        return wrapped;
-      });
-
-      const boxWidth = Math.max(0, ...rows.map(row => row.width)) + backdropPadX * 2;
-      const rowsHeight = rows.reduce((height, row) => height + row.above + row.below, 0) + lineGap * Math.max(0, rows.length - 1);
-      const previousHeight = prevCue ? fontPx * 1.12 : 0;
+      const previousCue = pageLayout === 'stack' && effectiveReveal !== 'pop' && page?.firstWordIndex === 0
+        ? findPreviousCaption(captions, cue)
+        : null;
+      const previousText = page && pageLayout === 'stack' && effectiveReveal !== 'pop'
+        ? getPreviousCaptionPage(layout, page, previousCue ? getLayout(previousCue, fontPx) : undefined)
+        : '';
+      const boxWidth = Math.max(0, ...rows.map(row => row.width * fontPx)) + backdropPadX * 2;
+      const rowsHeight = rows.reduce((height, row) => height + row.height * fontPx, 0) + lineGap * Math.max(0, rows.length - 1);
+      const previousHeight = previousText ? fontPx * CAPTION_LAYOUT.previousHeight : 0;
       const blockHeight = previousHeight + rowsHeight + backdropPadY * 2;
-      const fit = getCaptionFit(boxWidth, blockHeight, safeWidth, safeHeight, heightScale);
+      const fit = getCaptionFrameFit(styleConfig, boxWidth, blockHeight, canvas.width, canvas.height);
       const scaleX = fit.x * block.blockScale;
       const scaleY = fit.y * block.blockScale;
       const top = canvas.height * placement.anchor - blockHeight * scaleY * placement.origin;
@@ -333,49 +303,78 @@ export async function exportBurnedInWebM(
       ctx.translate(canvas.width * (0.5 + block.shift), top);
       ctx.scale(scaleX, scaleY);
 
-      if (prevCue) {
+      if (previousText) {
         ctx.save();
         ctx.globalAlpha = 0.6;
         if (useDifference) ctx.globalCompositeOperation = 'difference';
-        ctx.font = `600 ${fontPx * 0.76}px "Manrope", sans-serif`;
+        ctx.font = `600 ${fontPx * 0.76}px "Manrope", system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillStyle = '#ffffff';
         ctx.shadowColor = 'rgba(0,0,0,0.8)';
         ctx.shadowBlur = 6;
-        ctx.fillText(prevCue.text.trim(), 0, previousHeight / 2, safeWidth / scaleX);
+        let text = previousText;
+        if (ctx.measureText(text).width > fit.previousWidth) {
+          const characters = Array.from(text);
+          while (characters.length && ctx.measureText(`${characters.join('')}…`).width > fit.previousWidth) characters.pop();
+          text = `${characters.join('').trimEnd()}…`;
+        }
+        ctx.fillText(text, 0, previousHeight / 2);
         ctx.restore();
       }
 
       if (rows.length && containerSpec.backdropColor) {
         ctx.fillStyle = containerSpec.backdropColor;
         ctx.beginPath();
-        ctx.roundRect(-boxWidth / 2, previousHeight, boxWidth, rowsHeight + backdropPadY * 2, fontPx * 0.32);
+        ctx.roundRect(-boxWidth / 2, previousHeight, boxWidth, rowsHeight + backdropPadY * 2, fontPx * containerSpec.backdropRadiusEm);
         ctx.fill();
       }
 
       let rowTop = previousHeight + backdropPadY;
-      for (const row of rows) {
-        let cursor = -row.width / 2;
-        for (const { spec, px, textWidth, padding, width } of row.words) {
-          const x = cursor + padding;
-          const y = rowTop + row.above + spec.translateYEm * fontPx;
+      for (const [rowIndex, row] of rows.entries()) {
+        const depth = getDepthRowAppearance(styleConfig.style, rowIndex, styleConfig.accentColor);
+        const px = fontPx * depth.scale;
+        const wordGapPx = px * clampWordSpacing(styleConfig.wordSpacing);
+        let cursor = -row.width * fontPx / 2;
+        for (const { word, index, width } of row.words) {
+          const x = cursor + width * px / 2;
+          cursor += width * px + wordGapPx;
+          const y = rowTop + row.height * fontPx / 2;
+          const spec = getWordVisualSpec({
+            style: styleConfig.style,
+            fontFamily: styleConfig.fontFamily,
+            word,
+            wordIndex: index,
+            activeWordIndex: on,
+            accentColor: styleConfig.accentColor,
+            revealMode: effectiveReveal,
+            effect: effectiveEffect,
+            cueElapsedSec: cueElapsed,
+            cueDurationSec: cueDuration,
+            wordElapsedSec,
+            wordDurationSec,
+            isSpotlightKey: layout.keywords.includes(normalizeToken(word)),
+            isHeadlineWord: index === layout.headlineIndex,
+            isNegative: isNegativeEmphasisWord(word),
+            currentTimeSec: currentTime,
+          });
+          if (spec.isHidden) continue;
+          const color = depth.color ?? spec.color;
+          const padding = px * CAPTION_LAYOUT.wordPadding;
+
           ctx.save();
+          ctx.translate(x, y + spec.translateYEm * px);
+          ctx.rotate((spec.rotateDeg * Math.PI) / 180);
+          ctx.scale(spec.scale, spec.scale);
           ctx.globalAlpha = spec.opacity;
           if (useDifference) ctx.globalCompositeOperation = 'difference';
           ctx.font = `${spec.fontStyle} ${spec.fontWeight} ${px}px ${spec.fontCss}`;
-          ctx.textAlign = 'left';
-
-          if (spec.rotateDeg !== 0) {
-            const cx = x + textWidth / 2;
-            ctx.translate(cx, y);
-            ctx.rotate((spec.rotateDeg * Math.PI) / 180);
-            ctx.translate(-cx, -y);
-          }
+          ctx.textAlign = 'center';
 
           if (spec.backgroundColor) {
+            const backgroundWidth = ctx.measureText(spec.displayText).width + padding * 2;
             ctx.fillStyle = spec.backgroundColor;
             ctx.beginPath();
-            ctx.roundRect(cursor, y - px * 0.61, width, px * 1.22, px * (spec.borderRadiusEm ?? 0.22));
+            ctx.roundRect(-backgroundWidth / 2, -px * 0.61, backgroundWidth, px * 1.22, px * (spec.borderRadiusEm ?? 0.22));
             ctx.fill();
           }
 
@@ -386,9 +385,9 @@ export async function exportBurnedInWebM(
 
           if (spec.glitchColorShift && spec.glitchDxPx) {
             ctx.fillStyle = 'rgba(255, 45, 85, 0.72)';
-            ctx.fillText(spec.displayText, x - spec.glitchDxPx, y);
+            ctx.fillText(spec.displayText, -spec.glitchDxPx, 0);
             ctx.fillStyle = 'rgba(34, 211, 238, 0.72)';
-            ctx.fillText(spec.displayText, x + spec.glitchDxPx, y);
+            ctx.fillText(spec.displayText, spec.glitchDxPx, 0);
           }
 
           if (spec.shadowMode === 'soft') {
@@ -400,37 +399,35 @@ export async function exportBurnedInWebM(
             ctx.lineWidth = Math.max(2, px / 7);
             ctx.strokeStyle = '#000000';
             ctx.lineJoin = 'round';
-            ctx.strokeText(spec.displayText, x, y);
+            ctx.strokeText(spec.displayText, 0, 0);
           } else if (spec.shadowMode === 'heavy-outline') {
             ctx.lineWidth = Math.max(2, px * 0.095);
             ctx.strokeStyle = '#000000';
             ctx.lineJoin = 'round';
-            ctx.strokeText(spec.displayText, x, y);
+            ctx.strokeText(spec.displayText, 0, 0);
           } else if (spec.shadowMode === 'neon') {
             ctx.lineWidth = Math.max(2, px / 7);
             ctx.strokeStyle = '#000000';
             ctx.lineJoin = 'round';
-            ctx.strokeText(spec.displayText, x, y);
-            ctx.shadowColor = spec.color;
+            ctx.strokeText(spec.displayText, 0, 0);
+            ctx.shadowColor = color;
             ctx.shadowBlur = px * 0.55;
-            ctx.fillStyle = spec.color;
-            ctx.fillText(spec.displayText, x, y);
+            ctx.fillStyle = color;
+            ctx.fillText(spec.displayText, 0, 0);
           }
 
           if (spec.outlineColor) {
             ctx.lineWidth = px * 0.1;
             ctx.strokeStyle = spec.outlineColor;
             ctx.lineJoin = 'round';
-            ctx.strokeText(spec.displayText, x, y);
+            ctx.strokeText(spec.displayText, 0, 0);
           }
 
-          ctx.fillStyle = spec.color;
-          ctx.fillText(spec.displayText, x, y);
+          ctx.fillStyle = color;
+          ctx.fillText(spec.displayText, 0, 0);
           ctx.restore();
-
-          cursor += width + wordGapPx;
         }
-        rowTop += row.above + row.below + lineGap;
+        rowTop += row.height * fontPx + lineGap;
       }
       ctx.restore();
     }
@@ -451,9 +448,11 @@ export async function exportBurnedInWebM(
     }
 
     const len = trimEnd - trimStart;
-    onProgress(len > 0 ? Math.min(100, ((video.currentTime - trimStart) / len) * 100) : 0);
+    onProgress(len > 0 ? Math.max(0, Math.min(100, ((video.currentTime - trimStart) / len) * 100)) : 0);
 
-    if (!video.paused && !video.ended && video.currentTime < trimEnd) {
+    if (video.currentTime >= trimEnd || video.ended) {
+      if (recorder.state !== 'inactive') recorder.stop();
+    } else if (!video.paused) {
       animation = requestAnimationFrame(drawFrame);
     }
   };
@@ -464,6 +463,7 @@ export async function exportBurnedInWebM(
   }
 
   return new Promise((resolve, reject) => {
+    let settled = false;
     const cleanup = () => {
       cancelAnimationFrame(animation);
       window.clearInterval(timer);
@@ -481,15 +481,23 @@ export async function exportBurnedInWebM(
     };
 
     recorder.onstop = () => {
+      if (settled) return;
+      settled = true;
       video.pause();
       cleanup();
+      if (!chunks.length) {
+        reject(new Error('The browser recorded an empty video. Try a longer clip or a different browser.'));
+        return;
+      }
       resolve({
-        blob: new Blob(chunks, { type: 'video/webm' }),
+        blob: new Blob(chunks, { type: mimeType }),
         usedCleanAudio,
         usedAiVoice,
       });
     };
     failExport = (error) => {
+      if (settled) return;
+      settled = true;
       recorder.onstop = null;
       if (recorder.state !== 'inactive') recorder.stop();
       video.pause();
@@ -509,15 +517,18 @@ export async function exportBurnedInWebM(
         recorder.start(250);
         animation = requestAnimationFrame(drawFrame);
         timer = window.setInterval(() => {
-          if (video.currentTime >= trimEnd - 0.1 || video.ended) {
+          if (playbackInterrupted()) {
+            failExport(new Error('Video export stopped because the clip was closed or changed.'));
+          } else if (video.currentTime >= trimEnd || video.ended) {
             window.clearInterval(timer);
             if (recorder.state !== 'inactive') recorder.stop();
+          } else if (video.paused) {
+            failExport(new Error('Playback paused during export. Try downloading again.'));
           }
         }, 200);
       })
       .catch(() => {
-        cleanup();
-        reject(
+        failExport(
           new Error('Could not start playback for export. Tap Play once, then retry export.')
         );
       });

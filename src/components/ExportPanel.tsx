@@ -1,9 +1,7 @@
-import React, { useState } from 'react';
-import { Copy, Download, FileText } from 'lucide-react';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { useRef, useState, type RefObject } from 'react';
+import { Captions, CheckCircle2, Download, FileText, Film, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
-import { Separator } from '@/components/ui/separator';
 import {
   buildPlainTranscript,
   buildSrt,
@@ -13,10 +11,11 @@ import {
   type StyleConfig,
 } from '../utils/captions';
 import type { AudioGraphHandle, NoiseCleanStrength } from '../utils/audioEngine';
-import { exportBurnedInWebM } from '../utils/videoExport';
+import { canExportWebM, exportBurnedInWebM, VIDEO_EXPORT_DIMENSIONS } from '../utils/videoExport';
+import './studio-output.css';
 
 interface ExportPanelProps {
-  videoRef: React.RefObject<HTMLVideoElement | null>;
+  videoRef: RefObject<HTMLVideoElement | null>;
   videoLoaded: boolean;
   captions: CaptionCue[];
   aspect: AspectRatio;
@@ -30,18 +29,23 @@ interface ExportPanelProps {
   voiceoverEnabled: boolean;
   replaceOriginalAudio: boolean;
   projectTitle: string;
+  onRequestVideo?: () => void;
+  onOpenCaptions?: () => void;
+  onExportingChange?: (exporting: boolean) => void;
 }
+
+const aspectLabels = { r916: 'Portrait', r11: 'Square', r169: 'Landscape' } as const;
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
   window.setTimeout(() => {
     URL.revokeObjectURL(url);
-    a.remove();
+    link.remove();
   }, 800);
 }
 
@@ -60,26 +64,28 @@ export function ExportPanel({
   voiceoverEnabled,
   replaceOriginalAudio,
   projectTitle,
+  onRequestVideo,
+  onOpenCaptions,
+  onExportingChange,
 }: ExportPanelProps) {
+  const recording = useRef(false);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [status, setStatus] = useState('');
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const safeSlug =
-    (projectTitle || 'caption-lite')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'caption-lite';
+  const safeSlug = projectTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'caption-lite';
+  const hasCaptions = captions.some(cue => cue.text.trim());
+  const supportsWebM = canExportWebM();
+  const [width, height] = VIDEO_EXPORT_DIMENSIONS[aspect];
+  const videoAction = hasCaptions ? 'Download captioned video' : 'Download video';
 
   const handleExportVideo = async () => {
-    if (!videoLoaded || !videoRef.current) {
-      setStatus('Add a video in the Preview panel first.');
-      return;
-    }
-
+    if (recording.current || !videoRef.current) return;
+    recording.current = true;
+    onExportingChange?.(true);
     setExporting(true);
     setProgress(0);
-    setStatus('Recording trimmed clip with burned-in captions… keep this tab open.');
+    setNotice(null);
 
     try {
       const { blob, usedCleanAudio, usedAiVoice } = await exportBurnedInWebM({
@@ -95,133 +101,131 @@ export function ExportPanel({
         voiceoverBlob,
         voiceoverEnabled,
         replaceOriginalAudio,
-        onProgress: (pct) => setProgress(pct),
+        onProgress: percent => setProgress(Math.round(percent)),
       });
       triggerDownload(blob, `${safeSlug}.webm`);
-      const audioNotes: string[] = [];
-      if (usedAiVoice) audioNotes.push('with Deepgram AI voiceover');
-      else if (usedCleanAudio) audioNotes.push('with background noise removed');
-      setStatus(
-        `Saved ${safeSlug}.webm (${(blob.size / 1048576).toFixed(1)} MB) without watermark${
-          audioNotes.length ? `, ${audioNotes.join(' ')}.` : '.'
-        }`
-      );
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : 'Export failed.');
+      const audioLabel = usedAiVoice ? ' with AI voiceover' : usedCleanAudio ? ' with cleaned audio' : '';
+      setNotice({ type: 'success', text: `Downloaded ${safeSlug}.webm${audioLabel}.` });
+    } catch (error) {
+      setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Video export failed.' });
     } finally {
+      recording.current = false;
       setExporting(false);
+      onExportingChange?.(false);
     }
   };
 
-  const handleExportSrt = () => {
-    const valid = captions.some((c) => c.text.trim().length > 0);
-    if (!valid) {
-      setStatus('Add at least one caption with words before exporting .srt.');
+  const handleExportSubtitles = (format: 'srt' | 'vtt') => {
+    const end = trimEnd > trimStart ? trimEnd : Infinity;
+    const text = format === 'srt' ? buildSrt(captions, trimStart, end) : buildVtt(captions, trimStart, end);
+    if (!text || text.trim() === 'WEBVTT') {
+      setNotice({ type: 'error', text: 'There are no captions within the current trim range.' });
       return;
     }
-    const srt = buildSrt(captions, trimStart);
-    triggerDownload(new Blob([srt], { type: 'text/plain;charset=utf-8' }), `${safeSlug}.srt`);
-    setStatus(`Saved ${safeSlug}.srt. Timestamps start at your trim point.`);
+    const filename = `${safeSlug}.${format}`;
+    triggerDownload(new Blob([text], { type: 'text/plain;charset=utf-8' }), filename);
+    setNotice({ type: 'success', text: `Downloaded ${filename}.` });
   };
 
-  const handleExportVtt = () => {
-    const valid = captions.some((c) => c.text.trim().length > 0);
-    if (!valid) {
-      setStatus('Add at least one caption with words before exporting .vtt.');
-      return;
-    }
-    const vtt = buildVtt(captions, trimStart);
-    triggerDownload(new Blob([vtt], { type: 'text/vtt;charset=utf-8' }), `${safeSlug}.vtt`);
-    setStatus(`Saved ${safeSlug}.vtt WebVTT subtitle file.`);
-  };
-
-  const handleExportTxt = async () => {
-    const txt = buildPlainTranscript(captions);
-    if (!txt) {
-      setStatus('Add at least one caption with words before copying transcript.');
-      return;
-    }
-    triggerDownload(new Blob([txt], { type: 'text/plain;charset=utf-8' }), `${safeSlug}-transcript.txt`);
+  const handleExportTranscript = async () => {
+    const text = buildPlainTranscript(captions);
+    triggerDownload(new Blob([text], { type: 'text/plain;charset=utf-8' }), `${safeSlug}-transcript.txt`);
     try {
-      await navigator.clipboard.writeText(txt);
-      setStatus(`Saved ${safeSlug}-transcript.txt and copied plain transcript to clipboard.`);
+      await navigator.clipboard.writeText(text);
+      setNotice({ type: 'success', text: 'Downloaded and copied your transcript.' });
     } catch {
-      setStatus(`Saved ${safeSlug}-transcript.txt.`);
+      setNotice({ type: 'success', text: 'Downloaded your transcript.' });
     }
   };
 
   return (
-    <div className="space-y-4">
-      <div className="space-y-1">
-        <h3 className="font-heading text-sm font-bold text-foreground">
-          Export without watermark
-        </h3>
-        <p className="text-xs text-muted-foreground leading-relaxed">
-          Video exports render live onto a high-DPI canvas preserving your Reveal mode, Entrance effect, Spotlight key words, and cleaned or AI-voiced audio.
-        </p>
-      </div>
-
-      <Button
-        type="button"
-        size="lg"
-        disabled={exporting}
-        onClick={() => void handleExportVideo()}
-        className="w-full h-10 font-semibold cursor-pointer"
-      >
-        <Download className="w-4 h-4" aria-hidden="true" />
-        <span>{exporting ? 'Recording video…' : 'Download video with burned-in captions'}</span>
-      </Button>
-
-      {exporting && (
-        <div className="space-y-1.5">
-          <Progress value={progress} className="h-2" aria-label="Export progress" />
-          <p className="font-mono text-xs text-muted-foreground tabular-nums text-right">
-            {Math.round(progress)}%
-          </p>
+    <div className="studio-export">
+      <section className="studio-export-video" aria-labelledby="studio-video-export-title">
+        <div className="studio-export-head">
+          <span className="studio-export-icon"><Film size={20} aria-hidden="true" /></span>
+          <div>
+            <h3 id="studio-video-export-title">{hasCaptions ? 'Captioned video' : 'Video file'}</h3>
+            <p>{hasCaptions ? 'Captions are embedded in the video without a watermark.' : 'Download your clip without a watermark.'}</p>
+          </div>
         </div>
-      )}
+        <ul className="studio-export-specs" aria-label="Output format">
+          <li>WebM</li>
+          <li>{width} × {height}</li>
+          <li>{aspectLabels[aspect]}</li>
+        </ul>
+        {videoLoaded ? (
+          <Button
+            type="button"
+            size="lg"
+            disabled={exporting || !supportsWebM}
+            onClick={() => void handleExportVideo()}
+            className="studio-export-primary"
+          >
+            <Download aria-hidden="true" />
+            {exporting ? 'Recording video…' : videoAction}
+          </Button>
+        ) : onRequestVideo ? (
+          <Button type="button" size="lg" onClick={onRequestVideo} className="studio-export-primary">
+            <Upload aria-hidden="true" />
+            Add video
+          </Button>
+        ) : (
+          <p className="studio-export-help">Add a clip in Preview to export video.</p>
+        )}
+        {videoLoaded && !supportsWebM && (
+          <p className="studio-export-help">WebM export is unavailable in this browser.</p>
+        )}
+        {exporting && (
+          <div className="studio-export-progress">
+            <Progress value={progress} aria-label="Video export progress" />
+            <p><span>Keep this tab open while recording.</span><span>{progress}%</span></p>
+          </div>
+        )}
+      </section>
 
-      <Separator />
+      <section className="studio-export-text" aria-labelledby="studio-text-export-title">
+        <h3 id="studio-text-export-title">Subtitles &amp; transcript</h3>
+        {hasCaptions ? (
+          <ul className="studio-export-list">
+            <li>
+              <Captions size={16} aria-hidden="true" />
+              <div><strong>SRT subtitles</strong><span>Timed text for video editors</span></div>
+              <Button type="button" variant="outline" size="icon" title="Download .srt" aria-label="Download .srt" disabled={exporting} onClick={() => handleExportSubtitles('srt')}>
+                <Download aria-hidden="true" />
+              </Button>
+            </li>
+            <li>
+              <Captions size={16} aria-hidden="true" />
+              <div><strong>VTT subtitles</strong><span>Timed text for web players</span></div>
+              <Button type="button" variant="outline" size="icon" title="Download .vtt" aria-label="Download .vtt" disabled={exporting} onClick={() => handleExportSubtitles('vtt')}>
+                <Download aria-hidden="true" />
+              </Button>
+            </li>
+            <li>
+              <FileText size={16} aria-hidden="true" />
+              <div><strong>Plain transcript</strong><span>Download and copy as text</span></div>
+              <Button type="button" variant="outline" size="icon" title="Download & copy transcript" aria-label="Download & copy transcript" disabled={exporting} onClick={() => void handleExportTranscript()}>
+                <Download aria-hidden="true" />
+              </Button>
+            </li>
+          </ul>
+        ) : (
+          <div className="studio-export-prerequisite">
+            <p className="studio-export-help">Add captions to get a subtitle file or transcript.</p>
+            {onOpenCaptions && (
+              <Button type="button" variant="outline" size="sm" disabled={exporting} onClick={onOpenCaptions}>
+                Add captions
+              </Button>
+            )}
+          </div>
+        )}
+      </section>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          onClick={handleExportSrt}
-          className="cursor-pointer font-semibold"
-        >
-          <FileText className="w-4 h-4" aria-hidden="true" />
-          <span>Download .srt</span>
-        </Button>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          onClick={handleExportVtt}
-          className="cursor-pointer font-semibold"
-        >
-          <FileText className="w-4 h-4" aria-hidden="true" />
-          <span>Download .vtt</span>
-        </Button>
-      </div>
-
-      <Button
-        type="button"
-        variant="secondary"
-        size="lg"
-        onClick={() => void handleExportTxt()}
-        className="w-full cursor-pointer font-semibold"
-      >
-        <Copy className="w-4 h-4" aria-hidden="true" />
-        <span>Export &amp; copy transcript (.txt)</span>
-      </Button>
-
-      {status && (
-        <Alert>
-          <AlertDescription className="text-xs">{status}</AlertDescription>
-        </Alert>
+      {notice && (
+        <div className="studio-export-notice" data-status={notice.type} role={notice.type === 'error' ? 'alert' : 'status'}>
+          {notice.type === 'success' && <CheckCircle2 size={16} aria-hidden="true" />}
+          <span>{notice.text}</span>
+        </div>
       )}
     </div>
   );

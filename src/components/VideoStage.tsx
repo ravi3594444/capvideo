@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Eye, Film, Mic2, PencilLine, Sparkles, Upload, Volume2 } from 'lucide-react';
+import { Camera, ChevronDown, Eye, Mic2, PencilLine, Play, Settings2, Sparkles, Upload, Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -19,11 +19,13 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import {
   classifyDroppedFile,
+  DEFAULT_STYLE_CONFIG,
   findActiveCaption,
   findPreviousCaption,
   formatSec,
   isWordSpotlightKey,
   STYLE_PREVIEW_SAMPLE,
+  toggleCueKeyWord,
   type AspectRatio,
   type CaptionCue,
   type StyleConfig,
@@ -86,7 +88,6 @@ function VideoCaptionOverlay({ videoRef, videoUrl, captions, styleConfig, styleP
         previousCue={styleConfig.pageLayout === 'stack' ? findPreviousCaption(captions, cue) : null}
         currentTime={previewCue ? cue.start + (cue.end - cue.start) * 0.55 : time}
         config={styleConfig}
-        fitHeight
         onEdit={cue === STYLE_PREVIEW_SAMPLE ? undefined : onSelectCueForEdit}
       />
       {previewCue && <span className="pointer-events-none absolute right-2 top-2 z-[2] rounded bg-black/75 px-2 py-1 text-[11px] text-white">
@@ -127,8 +128,7 @@ interface VideoStageProps {
   onToggleImproveAudio: () => void;
   onNoiseStrengthChange: (strength: NoiseCleanStrength) => void;
   onSelectCueForEdit: (cue: CaptionCue) => void;
-  onSaveEditCue: (cueId: string, nextText: string) => void;
-  onToggleCueKeyWord: (cueId: string, rawWord: string) => void;
+  onSaveEditCue: (cueId: string, nextText: string, keyWords?: string[]) => void;
   onCancelEditCue: () => void;
   onLoadedMetadata: () => void;
   onTimeUpdate: () => void;
@@ -169,7 +169,6 @@ export function VideoStage({
   onNoiseStrengthChange,
   onSelectCueForEdit,
   onSaveEditCue,
-  onToggleCueKeyWord,
   onCancelEditCue,
   onLoadedMetadata,
   onTimeUpdate,
@@ -178,28 +177,24 @@ export function VideoStage({
   onEnded,
 }: VideoStageProps) {
   const [draftText, setDraftText] = useState('');
+  const [draftKeyWords, setDraftKeyWords] = useState<string[] | undefined>();
   const [lastEditingId, setLastEditingId] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [showSafeGuides, setShowSafeGuides] = useState(false);
+  const [failedVideoUrl, setFailedVideoUrl] = useState<string | null>(null);
   const fileInputRef = videoPickerRef;
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
   if (editingCue && editingCue.id !== lastEditingId) {
     setLastEditingId(editingCue.id);
     setDraftText(editingCue.text);
+    setDraftKeyWords(editingCue.keyWords);
   } else if (!editingCue && lastEditingId !== null) {
     setLastEditingId(null);
   }
 
   const activeCue = findActiveCaption(captions, currentTime);
   const spotlightAuto = styleConfig.spotlightAuto ?? true;
-
-  const stageAspectClass =
-    aspect === 'r916'
-      ? 'aspect-[9/16] max-w-[min(350px,calc(58svh*0.5625))] lg:max-w-[min(330px,calc(54svh*0.5625))]'
-      : aspect === 'r11'
-        ? 'aspect-square max-w-[min(440px,58svh)] lg:max-w-[min(440px,54svh)]'
-        : 'aspect-video max-w-full';
 
   const handleOpenActiveFix = () => {
     const target = activeCue || captions.slice().sort((a, b) => a.start - b.start)[0];
@@ -237,31 +232,39 @@ export function VideoStage({
   };
 
   const editingWords = editingCue ? draftText.trim().split(/\s+/).filter(Boolean) : [];
+  const draftCue = editingCue ? { ...editingCue, text: draftText, keyWords: draftKeyWords } : null;
+  const saveDraft = () => {
+    if (draftCue && draftText.trim()) onSaveEditCue(draftCue.id, draftText.trim(), draftKeyWords);
+  };
 
   return (
     <div className="@container/stage">
       <Card className="workspace-stage-card">
         <CardHeader className="editor-preview-heading">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
+          <div className="editor-preview-heading-row">
+            <div className="min-w-0">
               <CardTitle>
                 <h2 className="workspace-section-title">Preview</h2>
               </CardTitle>
-              <CardDescription className="text-xs tabular-nums mt-0.5">
-                {previewLabel ? `Auditioning: ${previewLabel}` : fileInfo}
-              </CardDescription>
+              {videoUrl && <CardDescription title={fileInfo} className="mt-0.5 truncate text-xs tabular-nums">
+                {previewLabel ? `Previewing ${previewLabel}` : fileInfo}
+              </CardDescription>}
             </div>
             {videoUrl && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
-                className="cursor-pointer whitespace-nowrap"
-              >
-                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Change video</span>
-              </Button>
+              <div className="editor-frame-tools">
+                <Tabs value={aspect} onValueChange={(value) => onAspectChange(value as AspectRatio)}>
+                  <TabsList className="h-8" aria-label="Video frame shape">
+                    <TabsTrigger value="r916" className="px-2 text-xs" title="Portrait">9:16</TabsTrigger>
+                    <TabsTrigger value="r11" className="px-2 text-xs" title="Square">1:1</TabsTrigger>
+                    <TabsTrigger value="r169" className="px-2 text-xs" title="Landscape">16:9</TabsTrigger>
+                  </TabsList>
+                </Tabs>
+                <Button type="button" variant="outline" size="sm" aria-label="Change video" title="Change video"
+                  onClick={() => fileInputRef.current?.click()} className="cursor-pointer whitespace-nowrap">
+                  <Upload className="size-3.5" aria-hidden="true" />
+                  <span className="hidden @xl/stage:inline">Change video</span>
+                </Button>
+              </div>
             )}
             <input
               ref={fileInputRef}
@@ -296,14 +299,11 @@ export function VideoStage({
         <CardContent className="editor-preview-content">
           <div
             data-testid="video-stage"
+            data-aspect={aspect}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            className={`workspace-media relative mx-auto w-full overflow-hidden transition-colors ${
-              dragActive
-                ? 'border-primary ring-2 ring-primary/50'
-                : 'border-border'
-            } ${videoUrl ? stageAspectClass : 'workspace-media-empty'}`}
+            className={`workspace-media relative mx-auto overflow-hidden ${dragActive ? 'ring-2 ring-primary/50' : ''} ${videoUrl ? '' : 'workspace-media-empty'}`}
           >
             {videoUrl ? (
               <video
@@ -316,49 +316,60 @@ export function VideoStage({
                 onSeeked={onSeeked}
                 onPause={onPause}
                 onEnded={onEnded}
+                onError={() => setFailedVideoUrl(videoUrl)}
                 className="w-full h-full object-cover block"
               />
             ) : (
               <div className="editor-dropzone">
-                <div className="w-11 h-11 rounded-xl border border-zinc-800 bg-zinc-900/90 flex items-center justify-center mb-3">
-                  <Film className="w-5 h-5 text-zinc-200" aria-hidden="true" />
+                <div className="editor-dropzone-copy">
+                  <h3>Add a video</h3>
+                  <p>Upload a clip to write, import, or generate captions.</p>
+                  <div className="editor-import-actions">
+                    <Button
+                      type="button"
+                      size="lg"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="editor-import-button cursor-pointer font-semibold"
+                    >
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Import video</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      onClick={() => cameraInputRef.current?.click()}
+                      className="cursor-pointer border-zinc-700 bg-zinc-900/80 text-zinc-100 hover:bg-zinc-800 pointer-fine:hidden"
+                    >
+                      <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Record</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="lg"
+                      disabled={loadingSample}
+                      onClick={onLoadSampleClip}
+                      className="editor-sample-button cursor-pointer"
+                    >
+                      <Play className="size-3.5" aria-hidden="true" />
+                      {loadingSample ? 'Loading sample…' : 'Try a sample clip'}
+                    </Button>
+                  </div>
                 </div>
-                <p className="text-sm font-semibold text-white">Add your video</p>
-                <p className="text-xs text-zinc-300 mt-1 max-w-[16rem] leading-relaxed">
-                  <span className="pointer-fine:hidden">Choose a clip from your device or record one.</span>
-                  <span className="hidden pointer-fine:inline">Drop a clip or subtitle file here to get started.</span>
-                </p>
-                <div className="mt-4 flex w-full max-w-[15rem] flex-col gap-2">
-                  <Button
-                    type="button"
-                    size="lg"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="cursor-pointer font-semibold"
-                  >
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Import video</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="lg"
-                    onClick={() => cameraInputRef.current?.click()}
-                    className="cursor-pointer border-zinc-700 bg-zinc-900/80 text-zinc-100 hover:bg-zinc-800 pointer-fine:hidden"
-                  >
-                    <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Record with camera</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="lg"
-                    disabled={loadingSample}
-                    onClick={onLoadSampleClip}
-                    className="cursor-pointer text-zinc-200 hover:bg-zinc-800 hover:text-white"
-                  >
-                    {loadingSample ? 'Creating sample…' : 'Try a sample clip'}
-                  </Button>
+                <div className="editor-sample-poster" aria-hidden="true">
+                  <img src="/assets/gallery/podcast.webp" alt="" width="360" height="640" />
+                  <CaptionOverlay cue={STYLE_PREVIEW_SAMPLE} currentTime={1.18} config={DEFAULT_STYLE_CONFIG} />
                 </div>
+              </div>
+            )}
+
+            {videoUrl && failedVideoUrl === videoUrl && (
+              <div className="editor-media-error" role="alert">
+                <p>This video could not play in your browser.</p>
+                <Button type="button" variant="secondary" size="sm" onClick={() => fileInputRef.current?.click()}>
+                  Choose another video
+                </Button>
               </div>
             )}
 
@@ -399,7 +410,7 @@ export function VideoStage({
               </div>
             )}
 
-            {videoUrl && (
+            {videoUrl && failedVideoUrl !== videoUrl && (
               <VideoCaptionOverlay
                 key={videoUrl}
                 videoRef={videoRef}
@@ -411,14 +422,18 @@ export function VideoStage({
                 onSelectCueForEdit={onSelectCueForEdit}
               />
             )}
-            {videoUrl && styleConfig.style === 'st-behind-subject' && (
+            {videoUrl && failedVideoUrl !== videoUrl && styleConfig.style === 'st-behind-subject' && (
               <SubjectForeground videoRef={videoRef} source={videoUrl} />
             )}
           </div>
 
-          <details className="workspace-video-settings">
-            <summary>Video settings</summary>
-            <div className="space-y-4 pt-4">
+          {videoUrl && <details className="workspace-video-settings">
+            <summary>
+              <Settings2 className="size-4" aria-hidden="true" />
+              Framing &amp; audio
+              <ChevronDown className="size-4" aria-hidden="true" />
+            </summary>
+            <div className="space-y-4 pt-2">
               <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
@@ -429,7 +444,7 @@ export function VideoStage({
                     className="cursor-pointer whitespace-nowrap"
                   >
                     <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Safe guides</span>
+                    <span>Safe area guides</span>
                   </Button>
                   {captions.length > 0 && (
                     <Button
@@ -440,35 +455,14 @@ export function VideoStage({
                       className="cursor-pointer whitespace-nowrap"
                     >
                       <PencilLine className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Tap-to-fix</span>
+                      <span>Edit current caption</span>
                     </Button>
                   )}
                 </div>
 
               <Separator />
 
-              <div className="space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Label className="text-xs font-medium text-muted-foreground">Frame shape</Label>
-                  <Tabs
-                    value={aspect}
-                    onValueChange={(val) => onAspectChange(val as AspectRatio)}
-                  >
-                    <TabsList className="h-8">
-                      <TabsTrigger value="r916" className="text-xs px-2.5 cursor-pointer">
-                        9:16
-                      </TabsTrigger>
-                      <TabsTrigger value="r11" className="text-xs px-2.5 cursor-pointer">
-                        1:1
-                      </TabsTrigger>
-                      <TabsTrigger value="r169" className="text-xs px-2.5 cursor-pointer">
-                        16:9
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                </div>
-
-                {duration > 0 && (
+              {duration > 0 && (
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs font-medium">
@@ -512,8 +506,7 @@ export function VideoStage({
                       />
                     </div>
                   </div>
-                )}
-              </div>
+              )}
 
               <Separator />
 
@@ -589,7 +582,7 @@ export function VideoStage({
                 )}
               </div>
             </div>
-          </details>
+          </details>}
         </CardContent>
       </Card>
 
@@ -601,43 +594,43 @@ export function VideoStage({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle className="font-display">Fix caption line &amp; key words</DialogTitle>
+            <DialogTitle className="font-display">Edit caption</DialogTitle>
             <DialogDescription className="font-mono text-xs tabular-nums">
               {editingCue ? `${formatSec(editingCue.start)} – ${formatSec(editingCue.end)}` : ''}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="space-y-1.5">
-              <Label htmlFor="tap-fix-textarea">Caption words (press Enter to save)</Label>
+              <Label htmlFor="tap-fix-textarea">Caption text</Label>
               <Textarea
                 id="tap-fix-textarea"
                 rows={3}
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && editingCue && draftText.trim()) {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    onSaveEditCue(editingCue.id, draftText.trim());
+                    saveDraft();
                   }
                 }}
               />
             </div>
 
-            {editingCue && editingWords.length > 0 && (
+            {draftCue && editingWords.length > 0 && (
               <div className="space-y-1.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                   <Sparkles className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-                  <span>Tap words to Spotlight highlight</span>
+                  <span>Emphasize words</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {editingWords.map((w, wi) => {
-                    const marked = isWordSpotlightKey(w, { ...editingCue, text: draftText }, spotlightAuto);
+                    const marked = isWordSpotlightKey(w, draftCue, spotlightAuto);
                     return (
                       <button
-                        key={`${editingCue.id}_modal_${wi}`}
+                        key={`${draftCue.id}_modal_${wi}`}
                         type="button"
                         aria-pressed={marked}
-                        onClick={() => onToggleCueKeyWord(editingCue.id, w)}
+                        onClick={() => setDraftKeyWords(toggleCueKeyWord(draftCue, w, spotlightAuto).keyWords)}
                         className={`px-2 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
                           marked
                             ? 'bg-primary text-primary-foreground border-primary'
@@ -658,13 +651,10 @@ export function VideoStage({
             </Button>
             <Button
               type="button"
-              onClick={() => {
-                if (editingCue && draftText.trim()) {
-                  onSaveEditCue(editingCue.id, draftText.trim());
-                }
-              }}
+              disabled={!draftText.trim()}
+              onClick={saveDraft}
             >
-              Save fix
+              Save caption
             </Button>
           </DialogFooter>
         </DialogContent>

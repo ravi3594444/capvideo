@@ -6,6 +6,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Captions,
+  ChevronDown,
   Download,
   Film,
   Maximize2,
@@ -15,7 +16,6 @@ import {
   Pipette,
   SlidersHorizontal,
   Sparkles,
-  type LucideIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -45,7 +45,6 @@ import {
   findStylePreviewCaption,
   parseSrt,
   redoCaptionHistory,
-  toggleCueKeyWord,
   undoCaptionHistory,
   type AspectRatio,
   type CaptionCue,
@@ -59,7 +58,7 @@ import {
   type AudioGraphHandle,
   type NoiseCleanStrength,
 } from './utils/audioEngine';
-import { generateSampleCreatorClip } from './utils/sampleClip';
+import { loadSampleCreatorClip, SAMPLE_CLIP_CAPTIONS } from './utils/sampleClip';
 import { useIsCompactLayout } from './hooks/useMediaQuery';
 import {
   deleteProjectFromFirestore,
@@ -75,13 +74,18 @@ import {
 
 type InspectorTab = 'captions' | 'style' | 'reference' | 'ai' | 'export';
 
-const INSPECTOR_TABS = [
+const WORKFLOW_TABS = [
   { id: 'captions', label: 'Captions', Icon: Captions },
-  { id: 'style', label: 'Style', Icon: Palette },
+  { id: 'style', label: 'Styles', Icon: Palette },
+  { id: 'export', label: 'Export', Icon: Download },
+] as const;
+
+const ADVANCED_TABS = [
   { id: 'reference', label: 'Reference', Icon: Pipette },
   { id: 'ai', label: 'AI tools', Icon: Sparkles },
-  { id: 'export', label: 'Export', Icon: Download },
-] as const satisfies ReadonlyArray<{ id: InspectorTab; label: string; Icon: LucideIcon }>;
+] as const;
+
+const INSPECTOR_TABS = [...WORKFLOW_TABS, ...ADVANCED_TABS];
 
 function getInitialView(): AppView {
   if (typeof window === 'undefined') return 'landing';
@@ -99,7 +103,7 @@ function InspectorPanel({ tab, activeTab, children }: { tab: InspectorTab; activ
       tabIndex={active ? 0 : -1}
       className="workspace-panel"
     >
-      {active && children}
+      {(active || tab === 'captions') && children}
     </section>
   );
 }
@@ -116,10 +120,19 @@ function StudioApp() {
   const [activeLocalId, setActiveLocalId] = useState(() => initialDraft?.id || crypto.randomUUID());
   const [recentDrafts, setRecentDrafts] = useState(loadRecentDrafts);
   const projectSwitchVersion = useRef(0);
+  const mediaLoadVersion = useRef(0);
+  const videoExportingRef = useRef(false);
+  const [videoExporting, setVideoExporting] = useState(false);
+  const captionProjectVersion = projectSwitchVersion.current;
+  const captionMediaVersion = mediaLoadVersion.current;
   const isCompact = useIsCompactLayout();
   const videoPickerRef = useRef<HTMLInputElement | null>(null);
 
   const navigate = (view: AppView) => {
+    if (activeView === 'studio' && view !== 'studio' && videoExportingRef.current) {
+      toast.info('Keep Studio open while your video exports.');
+      return;
+    }
     const href = VIEW_HREFS[view];
     if (view === 'landing') {
       window.location.assign(href);
@@ -314,6 +327,7 @@ function StudioApp() {
   useEffect(() => {
     if (activeView !== 'studio') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (videoExportingRef.current) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       const isEditingInput =
@@ -363,6 +377,9 @@ function StudioApp() {
   }, [activeView, videoUrl, trimStart, trimEnd, duration, handleUndo, handleRedo]);
 
   const handleFileSelected = (file: File) => {
+    if (videoExportingRef.current) return;
+    ++mediaLoadVersion.current;
+    setLoadingSample(false);
     if (videoUrl) URL.revokeObjectURL(videoUrl);
     const nextUrl = URL.createObjectURL(file);
     setVideoFile(file);
@@ -371,49 +388,58 @@ function StudioApp() {
     if (projectTitle === 'Untitled Reel') {
       setProjectTitle(file.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Untitled Reel');
     }
-    toast.success(`Loaded “${file.name}”.`);
   };
 
   const handleInspectorTabChange = (tab: InspectorTab) => {
-    setPreviewStyleState(null);
+    if (videoExportingRef.current) return;
+    if (tab !== 'style') setPreviewStyleState(null);
     setInspectorTab(tab);
     setMobilePane('edit');
-    if (isCompact) window.scrollTo(0, 0);
+    if (isCompact) {
+      if (tab !== 'captions') {
+        videoRef.current?.pause();
+        voiceAudioRef.current?.pause();
+        setIsPlaying(false);
+      }
+      window.scrollTo(0, 0);
+    }
   };
 
   const openMobilePreview = () => {
+    if (videoExportingRef.current) return;
     setMobilePane('preview');
     window.scrollTo(0, 0);
   };
 
   const handleSrtFileDropped = async (file: File) => {
-    const text = await file.text();
-    const parsed = parseSrt(text, trimStart);
-    if (!parsed.length) {
-      toast.error(`Could not find valid subtitle cues in “${file.name}”.`);
-      return;
+    try {
+      const text = await file.text();
+      if (captionProjectVersion !== projectSwitchVersion.current || captionMediaVersion !== mediaLoadVersion.current) return;
+      const parsed = parseSrt(text, trimStart);
+      if (!parsed.length) {
+        toast.error(`Could not find valid subtitle cues in “${file.name}”.`);
+        return;
+      }
+      updateCaptions(parsed);
+      handleInspectorTabChange('captions');
+      toast.success(`Imported ${parsed.length} captions from “${file.name}”.`);
+    } catch {
+      toast.error(`Could not read “${file.name}”.`);
     }
-    updateCaptions(parsed);
-    setInspectorTab('captions');
-    toast.success(`Imported ${parsed.length} captions from “${file.name}”.`);
   };
 
   const handleLoadSampleClip = async () => {
+    const version = ++mediaLoadVersion.current;
     setLoadingSample(true);
     try {
-      const sampleFile = await generateSampleCreatorClip();
+      const sampleFile = await loadSampleCreatorClip();
+      if (version !== mediaLoadVersion.current) return;
       handleFileSelected(sampleFile);
-      setProjectTitle('Creator Demo Reel');
-      updateCaptions([
-        { id: 'sample_1', start: 0.0, end: 0.7, text: 'Stop scrolling right now' },
-        { id: 'sample_2', start: 0.7, end: 1.3, text: 'Dynamic captions on your clip' },
-        { id: 'sample_3', start: 1.3, end: 2.0, text: 'Tap any word to fix spelling' },
-      ]);
-      toast.success('Sample clip loaded. Press Play to watch word-by-word animation.');
+      setCaptionHistory((history) => history.present.length ? history : commitCaptionHistory(history, SAMPLE_CLIP_CAPTIONS));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to generate sample clip.');
-    } finally {
+      if (version !== mediaLoadVersion.current) return;
       setLoadingSample(false);
+      toast.error(err instanceof Error ? err.message : 'Could not load the sample clip.');
     }
   };
 
@@ -433,7 +459,16 @@ function StudioApp() {
     setCurrentTime(0);
   };
 
+  const openCaptionEditor = (cue: CaptionCue) => {
+    if (videoExportingRef.current) return;
+    videoRef.current?.pause();
+    voiceAudioRef.current?.pause();
+    setIsPlaying(false);
+    setEditingCue(cue);
+  };
+
   const handleTogglePlay = async () => {
+    if (videoExportingRef.current) return;
     const vid = videoRef.current;
     if (!vid || !videoUrl) return;
     if (audioGraphRef.current) {
@@ -461,7 +496,7 @@ function StudioApp() {
     const vid = videoRef.current;
     if (!vid) return;
     setCurrentTime(vid.currentTime);
-    if (trimEnd > 0 && vid.currentTime >= trimEnd && !vid.paused) {
+    if (!videoExportingRef.current && trimEnd > 0 && vid.currentTime >= trimEnd && !vid.paused) {
       const va = voiceAudioRef.current;
       if (loopClip) {
         vid.currentTime = trimStart;
@@ -482,7 +517,7 @@ function StudioApp() {
     const vid = videoRef.current;
     if (!vid) return;
     const va = voiceAudioRef.current;
-    if (loopClip) {
+    if (loopClip && !videoExportingRef.current) {
       vid.currentTime = trimStart;
       setCurrentTime(trimStart);
       if (va && voiceoverEnabled && voiceoverUrl) {
@@ -549,6 +584,7 @@ function StudioApp() {
   };
 
   const handleSeekTo = (time: number, autoPlay = false) => {
+    if (videoExportingRef.current) return;
     const vid = videoRef.current;
     if (!vid || !videoUrl) {
       if (!autoPlay) setCurrentTime(time);
@@ -621,6 +657,8 @@ function StudioApp() {
   };
 
   const resetProjectMedia = () => {
+    ++mediaLoadVersion.current;
+    setLoadingSample(false);
     videoRef.current?.pause();
     voiceAudioRef.current?.pause();
     audioGraphRef.current?.dispose();
@@ -767,15 +805,15 @@ function StudioApp() {
             />
           )}
           {activeView === 'studio' && (
-            <div className="workspace-studio" data-mobile-pane={mobilePane}>
-              <div className="workspace-project-bar glassy-chrome">
+            <div className="workspace-studio" data-mobile-pane={mobilePane} data-inspector={inspectorTab}>
+              <div className="workspace-project-bar">
                 <div className="workspace-project-name">
-                  <AstryxButton
-                    size="md" variant="secondary" isIconOnly label="Back to Gallery"
-                    icon={<ArrowLeft size={18} />} onClick={() => navigate('gallery')} className="editor-gallery-back"
-                  />
+                  <button type="button" aria-label="Back to Gallery" title="Back to Gallery"
+                    disabled={videoExporting} onClick={() => navigate('gallery')} className="editor-gallery-back">
+                    <ArrowLeft size={18} aria-hidden="true" />
+                  </button>
                   <div className="editor-project-title">
-                    <h1 className="sr-only">Caption Lite Workspace</h1>
+                    <h1 className="sr-only">Caption Studio</h1>
                     <Label htmlFor="project-title-input" className="sr-only">Project title</Label>
                     <Input
                       id="project-title-input"
@@ -790,161 +828,183 @@ function StudioApp() {
                     </p>
                   </div>
                 </div>
-                <div className="workspace-actions">
-                  <AstryxButton size="md" variant="primary" label="Export" icon={<Download size={17} />}
-                    onClick={() => handleInspectorTabChange('export')} className="workspace-export" />
-                </div>
+                <nav className="workspace-workflow" aria-label="Editing workflow">
+                  {WORKFLOW_TABS.map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      id={`inspector-tab-${id}`}
+                      type="button"
+                      disabled={videoExporting}
+                      aria-current={id === inspectorTab ? 'true' : undefined}
+                      aria-controls={`inspector-panel-${id}`}
+                      onClick={() => handleInspectorTabChange(id)}
+                      className="workspace-tool"
+                    >
+                      <Icon size={17} aria-hidden="true" />
+                      {label}
+                    </button>
+                  ))}
+                </nav>
+                <details className="workspace-tools-menu" inert={videoExporting} onKeyDown={(event) => {
+                  if (event.key !== 'Escape' || !event.currentTarget.open) return;
+                  event.currentTarget.open = false;
+                  event.currentTarget.querySelector('summary')?.focus();
+                }}>
+                  <summary>
+                    <SlidersHorizontal size={15} aria-hidden="true" />
+                    <span>Tools</span>
+                    <ChevronDown size={13} aria-hidden="true" />
+                  </summary>
+                  <nav aria-label="Additional tools">
+                    {ADVANCED_TABS.map(({ id, label, Icon }) => (
+                      <button key={id} type="button" className="workspace-tool"
+                        disabled={videoExporting}
+                        aria-current={id === inspectorTab && (!isCompact || mobilePane === 'edit') ? 'true' : undefined}
+                        aria-controls={`inspector-panel-${id}`}
+                        onClick={(event) => {
+                          const menu = event.currentTarget.closest('details');
+                          if (menu) {
+                            menu.open = false;
+                            menu.querySelector('summary')?.focus();
+                          }
+                          handleInspectorTabChange(id);
+                        }}>
+                        <Icon size={16} aria-hidden="true" />
+                        {label}
+                      </button>
+                    ))}
+                  </nav>
+                </details>
               </div>
 
               <div className="workspace-grid">
-                <aside className="workspace-side">
-                  <nav className="workspace-tools" aria-label="Editing tools">
-                    {INSPECTOR_TABS.map(({ id, label, Icon }) => (
-                      <AstryxButton
-                        key={id}
-                        id={`inspector-tab-${id}`}
-                        size="md"
-                        variant="secondary"
-                        label={label}
-                        aria-current={id === inspectorTab ? 'true' : undefined}
-                        aria-controls={`inspector-panel-${id}`}
-                        icon={<Icon size={17} aria-hidden="true" />}
-                        onClick={() => handleInspectorTabChange(id)}
-                        className="workspace-tool"
-                      />
-                    ))}
-                  </nav>
-                </aside>
-
                 <nav className="editor-mobile-dock glassy-chrome" aria-label="Mobile workspace">
                   {([
                     { id: 'preview', label: 'Preview', Icon: Film },
-                    INSPECTOR_TABS[0],
-                    INSPECTOR_TABS[1],
-                    { id: 'tools', label: 'Tools', Icon: SlidersHorizontal },
-                    INSPECTOR_TABS[4],
+                    ...WORKFLOW_TABS,
                   ] as const).map(({ id, label, Icon }) => {
-                    const toolsActive = inspectorTab === 'reference' || inspectorTab === 'ai';
                     const active = id === 'preview'
                       ? mobilePane === 'preview'
-                      : mobilePane === 'edit' && (id === 'tools' ? toolsActive : inspectorTab === id);
+                      : mobilePane === 'edit' && inspectorTab === id;
                     return (
-                      <AstryxButton
-                        key={id} variant="secondary" label={label} size="md"
-                        icon={<Icon size={17} aria-hidden="true" />}
+                      <button
+                        key={id} type="button" disabled={videoExporting}
                         aria-current={active ? 'true' : undefined}
+                        aria-controls={id === 'preview' ? 'studio-video-preview' : `inspector-panel-${id}`}
                         className="workspace-tool"
                         onClick={() => {
                           if (id === 'preview') openMobilePreview();
-                          else if (id === 'tools') handleInspectorTabChange(toolsActive ? inspectorTab : 'reference');
                           else handleInspectorTabChange(id);
                         }}
-                      />
+                      >
+                        <Icon size={18} aria-hidden="true" />
+                        {label}
+                      </button>
                     );
                   })}
                 </nav>
 
-                <div className="workspace-preview" data-has-clip={Boolean(videoUrl)}>
-                  <VideoStage
-                    videoRef={videoRef}
-                    videoPickerRef={videoPickerRef}
-                    videoUrl={videoUrl}
-                    fileInfo={fileInfo}
-                    duration={duration}
-                    currentTime={currentTime}
-                    trimStart={trimStart}
-                    trimEnd={trimEnd}
-                    aspect={aspect}
-                    captions={captions}
-                    styleConfig={stageStyleConfig}
-                    stylePreviewCue={isCompact && mobilePane === 'preview' ? null : stylePreviewCue}
-                    previewLabel={previewStyleState?.label ?? null}
-                    improveAudio={improveAudio}
-                    noiseStrength={noiseStrength}
-                    audioMeterPct={audioMeterPct}
-                    audioStatus={audioStatus}
-                    voiceoverActive={Boolean(voiceoverEnabled && voiceoverUrl)}
-                    replaceOriginalAudio={replaceOriginalAudio}
-                    editingCue={editingCue}
-                    loadingSample={loadingSample}
-                    onFileSelected={handleFileSelected}
-                    onSrtFileDropped={(file) => void handleSrtFileDropped(file)}
-                    onDropError={(msg) => toast.error(msg)}
-                    onLoadSampleClip={() => void handleLoadSampleClip()}
-                    onAspectChange={setAspect}
-                    onTrimChange={handleTrimChange}
-                    onToggleImproveAudio={() => void handleToggleImproveAudio()}
-                    onNoiseStrengthChange={handleNoiseStrengthChange}
-                    onSelectCueForEdit={(cue) => {
-                      videoRef.current?.pause();
-                      voiceAudioRef.current?.pause();
-                      setIsPlaying(false);
-                      setEditingCue(cue);
-                    }}
-                    onSaveEditCue={(cueId, nextText) => {
-                      updateCaptions(
-                        captions.map((c) => (c.id === cueId ? { ...c, text: nextText } : c))
-                      );
-                      setEditingCue(null);
-                    }}
-                    onToggleCueKeyWord={(cueId, rawWord) => {
-                      const updated = captions.map((c) =>
-                        c.id === cueId
-                          ? toggleCueKeyWord(c, rawWord, styleConfig.spotlightAuto ?? true)
-                          : c
-                      );
-                      updateCaptions(updated);
-                      const nextEditing = updated.find((c) => c.id === cueId) ?? null;
-                      setEditingCue(nextEditing);
-                    }}
-                    onCancelEditCue={() => setEditingCue(null)}
-                    onLoadedMetadata={handleLoadedMetadata}
-                    onTimeUpdate={handleTimeUpdate}
-                    onSeeked={() => {
-                      if (videoRef.current) setCurrentTime(videoRef.current.currentTime);
-                    }}
-                    onPause={() => {
-                      voiceAudioRef.current?.pause();
-                      setIsPlaying(false);
-                    }}
-                    onEnded={handleEnded}
-                  />
-                  {videoUrl && (
-                    <div className="editor-mini-transport">
-                      <AstryxButton size="md" variant="secondary" isIconOnly
-                        label={isPlaying ? 'Pause preview' : 'Play preview'}
-                        icon={isPlaying ? <Pause size={16} /> : <Play size={16} />}
-                        onClick={() => void handleTogglePlay()} />
-                      <div className="min-w-0 flex-1">
-                        <PlaybackScrubber {...{ trimStart, trimEnd, duration, currentTime }} onSeekTo={handleSeekTo} />
+                <div id="studio-video-preview" className="workspace-player">
+                  <div className="workspace-preview" data-has-clip={Boolean(videoUrl)} inert={videoExporting}>
+                    <VideoStage
+                      videoRef={videoRef}
+                      videoPickerRef={videoPickerRef}
+                      videoUrl={videoUrl}
+                      fileInfo={fileInfo}
+                      duration={duration}
+                      currentTime={currentTime}
+                      trimStart={trimStart}
+                      trimEnd={trimEnd}
+                      aspect={aspect}
+                      captions={captions}
+                      styleConfig={stageStyleConfig}
+                      stylePreviewCue={previewStyleState ? stylePreviewCue : null}
+                      previewLabel={previewStyleState?.label ?? null}
+                      improveAudio={improveAudio}
+                      noiseStrength={noiseStrength}
+                      audioMeterPct={audioMeterPct}
+                      audioStatus={audioStatus}
+                      voiceoverActive={Boolean(voiceoverEnabled && voiceoverUrl)}
+                      replaceOriginalAudio={replaceOriginalAudio}
+                      editingCue={editingCue}
+                      loadingSample={loadingSample}
+                      onFileSelected={handleFileSelected}
+                      onSrtFileDropped={(file) => void handleSrtFileDropped(file)}
+                      onDropError={(msg) => toast.error(msg)}
+                      onLoadSampleClip={() => void handleLoadSampleClip()}
+                      onAspectChange={setAspect}
+                      onTrimChange={handleTrimChange}
+                      onToggleImproveAudio={() => void handleToggleImproveAudio()}
+                      onNoiseStrengthChange={handleNoiseStrengthChange}
+                      onSelectCueForEdit={openCaptionEditor}
+                      onSaveEditCue={(cueId, text, keyWords) => {
+                        updateCaptions(
+                          captions.map((cue) => cue.id === cueId ? { ...cue, text, keyWords } : cue)
+                        );
+                        setEditingCue(null);
+                      }}
+                      onCancelEditCue={() => setEditingCue(null)}
+                      onLoadedMetadata={handleLoadedMetadata}
+                      onTimeUpdate={handleTimeUpdate}
+                      onSeeked={() => {
+                        if (videoRef.current) setCurrentTime(videoRef.current.currentTime);
+                      }}
+                      onPause={() => {
+                        voiceAudioRef.current?.pause();
+                        setIsPlaying(false);
+                      }}
+                      onEnded={handleEnded}
+                    />
+                    {videoUrl && (
+                      <div className="editor-mini-transport">
+                        <AstryxButton size="md" variant="secondary" isIconOnly
+                          label={isPlaying ? 'Pause preview' : 'Play preview'}
+                          icon={isPlaying ? <Pause size={16} /> : <Play size={16} />}
+                          onClick={() => void handleTogglePlay()} />
+                        <div className="min-w-0 flex-1">
+                          <PlaybackScrubber {...{ trimStart, trimEnd, duration, currentTime }} onSeekTo={handleSeekTo} />
+                        </div>
+                        <AstryxButton size="md" variant="secondary" isIconOnly label="Full preview"
+                          icon={<Maximize2 size={16} />} onClick={openMobilePreview} />
                       </div>
-                      <AstryxButton size="md" variant="secondary" isIconOnly label="Full preview"
-                        icon={<Maximize2 size={16} />} onClick={openMobilePreview} />
+                    )}
+                    <audio
+                      ref={voiceAudioRef}
+                      src={voiceoverUrl ?? undefined}
+                      preload="metadata"
+                      className="hidden"
+                    />
+                  </div>
+
+                  {(videoUrl || captions.length > 0) && (
+                    <div className="editor-timeline">
+                      <StudioTimelineBar
+                        videoLoaded={Boolean(videoUrl)}
+                        duration={duration}
+                        currentTime={currentTime}
+                        trimStart={trimStart}
+                        trimEnd={trimEnd}
+                        isPlaying={isPlaying}
+                        loopClip={loopClip}
+                        captions={captions}
+                        playbackLocked={videoExporting}
+                        onTogglePlay={() => void handleTogglePlay()}
+                        onToggleLoop={() => setLoopClip((prev) => !prev)}
+                        onSeekTo={handleSeekTo}
+                        onEditActiveCue={openCaptionEditor}
+                      />
                     </div>
                   )}
-                  <audio
-                    ref={voiceAudioRef}
-                    src={voiceoverUrl ?? undefined}
-                    preload="metadata"
-                    className="hidden"
-                  />
                 </div>
 
                 <div className="workspace-inspector">
                   <header className="workspace-inspector-heading">
                     <h2 id="workspace-inspector-title">{INSPECTOR_TABS.find(({ id }) => id === inspectorTab)?.label}</h2>
-                    {(inspectorTab === 'reference' || inspectorTab === 'ai') && (
-                      <div className="editor-device-tools" aria-label="Additional editing tools">
-                        <AstryxButton size="sm" variant="secondary" label="Reference"
-                          aria-pressed={inspectorTab === 'reference'} onClick={() => handleInspectorTabChange('reference')} />
-                        <AstryxButton size="sm" variant="secondary" label="AI tools"
-                          aria-pressed={inspectorTab === 'ai'} onClick={() => handleInspectorTabChange('ai')} />
-                      </div>
-                    )}
                   </header>
 
                   <InspectorPanel tab="captions" activeTab={inspectorTab}>
                     <CaptionsPanel
+                      key={activeLocalId}
                       videoFile={videoFile}
                       videoRef={videoRef}
                       duration={duration}
@@ -964,16 +1024,19 @@ function StudioApp() {
                       onWordsPerPageChange={(wordsPerPage) =>
                         setStyleConfig((prev) => ({ ...prev, wordsPerPage }))
                       }
-                      onCaptionsChange={updateCaptions}
+                      onCaptionsChange={(next) => {
+                        if (captionProjectVersion === projectSwitchVersion.current && captionMediaVersion === mediaLoadVersion.current) updateCaptions(next);
+                      }}
                       onSeekTo={handleSeekTo}
                       onOpenDeployGuide={() => navigate('deploy')}
                       onRequestVideo={() => videoPickerRef.current?.click()}
+                      showVideoPicker={isCompact}
+                      onOpenStyles={() => handleInspectorTabChange('style')}
                     />
                   </InspectorPanel>
 
                   <InspectorPanel tab="style" activeTab={inspectorTab}>
                     <StylePanel
-                      videoUrl={videoUrl}
                       styleConfig={styleConfig}
                       previewConfig={previewStyleState?.config ?? null}
                       previewLabel={previewStyleState?.label ?? null}
@@ -991,6 +1054,7 @@ function StudioApp() {
                           setPreviewStyleState({ config: next, label: label ?? 'Preview' });
                         }
                       }}
+                      onViewOnVideo={isCompact && videoUrl ? openMobilePreview : undefined}
                       onSavePreset={async (name) => {
                         if (!user) return;
                         await saveStylePresetToFirestore(user.uid, {
@@ -1055,32 +1119,17 @@ function StudioApp() {
                       voiceoverEnabled={voiceoverEnabled}
                       replaceOriginalAudio={replaceOriginalAudio}
                       projectTitle={projectTitle}
+                      onRequestVideo={() => videoPickerRef.current?.click()}
+                      onOpenCaptions={() => handleInspectorTabChange('captions')}
+                      onExportingChange={(exporting) => {
+                        videoExportingRef.current = exporting;
+                        setVideoExporting(exporting);
+                        if (exporting) voiceAudioRef.current?.pause();
+                      }}
                     />
                   </InspectorPanel>
                 </div>
 
-                <div className="editor-timeline">
-                  <StudioTimelineBar
-                    videoLoaded={Boolean(videoUrl)}
-                    duration={duration}
-                    currentTime={currentTime}
-                    trimStart={trimStart}
-                    trimEnd={trimEnd}
-                    isPlaying={isPlaying}
-                    loopClip={loopClip}
-                    captions={captions}
-                    previewLabel={previewStyleState?.label ?? null}
-                    onTogglePlay={() => void handleTogglePlay()}
-                    onToggleLoop={() => setLoopClip((prev) => !prev)}
-                    onSeekTo={handleSeekTo}
-                    onEditActiveCue={(cue) => {
-                      videoRef.current?.pause();
-                      voiceAudioRef.current?.pause();
-                      setIsPlaying(false);
-                      setEditingCue(cue);
-                    }}
-                  />
-                </div>
               </div>
             </div>
           )}
@@ -1110,7 +1159,7 @@ function StudioApp() {
           {activeView === 'guide' && <HowItWorksView onOpenStudio={() => navigate('gallery')} />}
         </main>
 
-        <Toaster theme="dark" position={isCompact ? 'top-center' : 'bottom-right'} />
+        <Toaster theme="dark" position={isCompact ? 'top-center' : 'bottom-right'} mobileOffset={8} />
       </div>
     </Theme>
   );
