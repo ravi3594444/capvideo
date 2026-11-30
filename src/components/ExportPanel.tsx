@@ -24,7 +24,7 @@ interface ExportPanelProps {
   trimEnd: number;
   improveAudio: boolean;
   noiseStrength: NoiseCleanStrength;
-  audioGraph: AudioGraphHandle | null;
+  getAudioGraph: (video: HTMLVideoElement) => AudioGraphHandle | null;
   voiceoverBlob: Blob | null;
   voiceoverEnabled: boolean;
   replaceOriginalAudio: boolean;
@@ -59,7 +59,7 @@ export function ExportPanel({
   trimEnd,
   improveAudio,
   noiseStrength,
-  audioGraph,
+  getAudioGraph,
   voiceoverBlob,
   voiceoverEnabled,
   replaceOriginalAudio,
@@ -80,7 +80,8 @@ export function ExportPanel({
   const videoAction = hasCaptions ? 'Download captioned video' : 'Download video';
 
   const handleExportVideo = async () => {
-    if (recording.current || !videoRef.current) return;
+    const video = videoRef.current;
+    if (recording.current || !video) return;
     recording.current = true;
     onExportingChange?.(true);
     setExporting(true);
@@ -89,7 +90,7 @@ export function ExportPanel({
 
     try {
       const { blob, usedCleanAudio, usedAiVoice } = await exportBurnedInWebM({
-        video: videoRef.current,
+        video,
         captions,
         aspect,
         styleConfig,
@@ -97,7 +98,7 @@ export function ExportPanel({
         trimEnd,
         improveAudio,
         noiseStrength,
-        audioGraph,
+        audioGraph: getAudioGraph(video),
         voiceoverBlob,
         voiceoverEnabled,
         replaceOriginalAudio,

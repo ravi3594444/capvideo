@@ -18,7 +18,8 @@ export interface GalleryTemplate {
 }
 
 const preferredLooks = [
-  'pack-broadcast', 'pack-signal-highlight', 'pack-press-card', 'pack-heavy-outline',
+  'pack-broadcast', 'pack-field-notes', 'pack-candy-wave', 'pack-type-remix',
+  'pack-signal-highlight', 'pack-press-card', 'pack-heavy-outline',
   'pack-conversation', 'pack-spotlight', 'pack-marker-mix', 'pack-comic-beat',
   'pack-neon-club', 'pack-behind-subject', 'pack-hero-moment',
 ];
