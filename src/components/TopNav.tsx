@@ -16,7 +16,7 @@ interface TopNavProps {
 
 const navItems = [
   { id: 'gallery', label: 'Gallery' },
-  { id: 'studio', label: 'Workspace' },
+  { id: 'studio', label: 'Studio' },
   { id: 'projects', label: 'Projects' },
   { id: 'guide', label: 'Help' },
 ] as const;
@@ -27,7 +27,11 @@ export function TopNav({ activeView, onNavigate, user, authLoading, savingProjec
   return (
     <header className={`workspace-nav glassy-chrome${activeView === 'studio' ? ' workspace-nav-editor' : ''}`}>
       <div className="workspace-nav-inner">
-        <a href="/" className="workspace-brand">
+        <a href="/" className="workspace-brand" onClick={(event) => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          onNavigate('landing');
+        }}>
           <span className="workspace-brand-mark"><Captions size={19} aria-hidden="true" /></span>
           <span>Caption Lite</span>
         </a>

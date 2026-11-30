@@ -1,0 +1,128 @@
+.caption-inspector {
+  --captions-accent: var(--studio-accent, #b6b2ff);
+  --captions-panel: var(--studio-panel, #14141b);
+  --captions-line: var(--studio-line, #2c2b35);
+  --captions-muted: var(--studio-muted, #aaa9b7);
+}
+
+.caption-panel-muted {
+  color: var(--captions-muted);
+}
+
+.caption-primary-action {
+  border-color: transparent;
+  background: var(--captions-accent);
+  color: #171326;
+}
+
+.caption-source-primary {
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--captions-accent), var(--captions-line) 65%);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--captions-accent) 7%, var(--captions-panel));
+}
+
+.caption-source-primary[data-unavailable] {
+  border-color: var(--captions-line);
+  background: var(--captions-panel);
+}
+
+.caption-source-icon {
+  display: grid;
+  flex: 0 0 32px;
+  place-items: center;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--captions-accent);
+  background: color-mix(in srgb, var(--captions-accent) 14%, transparent);
+}
+
+.caption-source-alternatives {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: 6px;
+}
+
+.caption-source-alternatives > button {
+  justify-content: flex-start;
+  min-width: 0;
+  height: auto;
+  min-height: 36px;
+  padding-block: 4px;
+  text-align: start;
+  white-space: normal;
+}
+
+.caption-disclosure {
+  border: 1px solid var(--captions-line);
+  border-radius: 9px;
+  background: var(--captions-panel);
+}
+
+.caption-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.caption-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.caption-disclosure > summary:focus-visible {
+  outline: 2px solid var(--captions-accent);
+  outline-offset: 1px;
+}
+
+.caption-disclosure > summary svg {
+  flex: 0 0 14px;
+  height: 14px;
+  color: var(--captions-muted);
+}
+
+.caption-disclosure[open] > summary svg {
+  transform: rotate(180deg);
+}
+
+.caption-cue-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+}
+
+.caption-cue-card {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 9px 10px 6px;
+  border: 1px solid var(--captions-line);
+  border-radius: 9px;
+  background: var(--captions-panel);
+}
+
+.caption-cue-card[aria-current="true"] {
+  border-color: color-mix(in srgb, var(--captions-accent), var(--captions-line) 55%);
+  background: color-mix(in srgb, var(--captions-accent) 7%, var(--captions-panel));
+}
+
+.caption-cue-tools {
+  border: 0;
+  background: transparent;
+}
+
+.caption-cue-tools > summary {
+  padding: 5px 1px;
+  color: var(--captions-muted);
+}
+
+.caption-cue-tools[open] > summary {
+  margin-bottom: 4px;
+  color: var(--foreground);
+}

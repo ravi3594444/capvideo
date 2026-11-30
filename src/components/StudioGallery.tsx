@@ -1,6 +1,6 @@
 import { Button } from '@astryxdesign/core/Button';
 import { ArrowDownRight, ArrowRight, FileVideo, FolderOpen, Pause, Play, Plus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { findActiveCaption, findPreviousCaption, type StyleConfig } from '../utils/captions';
 import type { StudioDraft } from '../utils/draftStorage';
@@ -22,6 +22,7 @@ const previewVideoUrl = '/assets/gallery/podcast.mp4';
 
 const reduceMotionQuery = '(prefers-reduced-motion: reduce)';
 const compactGalleryQuery = '(max-width: 759px)';
+const stillPreviewTime = 1.48;
 
 function useMediaMatch(query: string) {
   const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
@@ -41,18 +42,22 @@ function GalleryTemplateCard({ template, selected, reducedMotion, onSelect }: {
   onSelect: () => void;
 }) {
   const [auditioning, setAuditioning] = useState(false);
-  const [time, setTime] = useState(1.48);
+  const [time, setTime] = useState(0);
+  const presetCue = useMemo(() => template.sampleText
+    ? { id: template.id, start: 0, end: 2.4, text: template.sampleText }
+    : null, [template.id, template.sampleText]);
 
   useEffect(() => {
     if (reducedMotion || !auditioning) return;
     const start = performance.now();
-    const timer = window.setInterval(() => setTime(((performance.now() - start) / 1000) % 7), 60);
+    const duration = presetCue?.end ?? 7;
+    const timer = window.setInterval(() => setTime(((performance.now() - start) / 1000) % duration), 60);
     return () => window.clearInterval(timer);
-  }, [auditioning, reducedMotion]);
+  }, [auditioning, presetCue, reducedMotion]);
 
-  const cue = !reducedMotion && auditioning
+  const cue = presetCue ?? (!reducedMotion && auditioning
     ? findActiveCaption(galleryPreviewCues, time) ?? galleryPreviewCues[0]
-    : galleryPreviewCues[0];
+    : galleryPreviewCues[0]);
   return (
     <button
       type="button"
@@ -66,7 +71,7 @@ function GalleryTemplateCard({ template, selected, reducedMotion, onSelect }: {
       onClick={onSelect}
     >
       <span className="gallery-template-art" aria-hidden="true">
-        <CaptionOverlay cue={cue} currentTime={!reducedMotion && auditioning ? time : 1.48} config={{ ...template.style, position: 'pos-centre' }} />
+        <CaptionOverlay cue={cue} currentTime={!reducedMotion && auditioning ? time : stillPreviewTime} config={{ ...template.style, position: 'pos-centre' }} />
       </span>
       <span className="gallery-template-info">
         <strong>{template.title}</strong>
@@ -85,8 +90,23 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
   const [playOverride, setPlayOverride] = useState<boolean | null>(null);
   const [pageVisible, setPageVisible] = useState(() => !document.hidden);
   const [inView, setInView] = useState(true);
-  const [time, setTime] = useState(1.48);
+  const [time, setTime] = useState(stillPreviewTime);
   const [blocked, setBlocked] = useState(false);
+  const behindSubject = template.style.style === 'st-behind-subject';
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !behindSubject || !reducedMotion || playOverride !== null) return;
+
+    const prepareStillFrame = () => {
+      if (video.currentTime === 0 && Number.isFinite(video.duration)) {
+        video.currentTime = Math.min(stillPreviewTime, video.duration);
+      }
+    };
+    if (video.readyState >= 1) prepareStillFrame();
+    else video.addEventListener('loadedmetadata', prepareStillFrame, { once: true });
+    return () => video.removeEventListener('loadedmetadata', prepareStillFrame);
+  }, [behindSubject, reducedMotion, playOverride]);
 
   useEffect(() => {
     const update = () => setPageVisible(!document.hidden);
@@ -131,7 +151,7 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
     };
   }, [wantsPlayback, pageVisible, inView, blocked]);
 
-  const cue = findActiveCaption(galleryPreviewCues, time) ?? galleryPreviewCues[0];
+  const cue = findActiveCaption(galleryPreviewCues, time);
   const previousCue = template.style.pageLayout === 'stack' ? findPreviousCaption(galleryPreviewCues, cue) : null;
   const showPause = wantsPlayback && !blocked;
 
@@ -143,17 +163,17 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
           muted
           playsInline
           loop
-          preload={reducedMotion ? 'none' : 'metadata'}
-          poster="/assets/gallery/podcast.webp"
+          preload={behindSubject ? 'auto' : reducedMotion ? 'none' : 'metadata'}
+          poster={behindSubject ? undefined : '/assets/gallery/podcast.webp'}
           aria-label="Silent portrait clip with sample captions"
         >
           <source src={previewVideoUrl} type="video/mp4" />
         </video>
         <div className="gallery-video-gradient" aria-hidden="true" />
         <div className="gallery-video-caption" aria-hidden="true">
-          <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={time} config={template.style} />
+          {cue && <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={time} config={template.style} />}
         </div>
-        {template.style.style === 'st-behind-subject' && (
+        {behindSubject && (
           <SubjectForeground videoRef={videoRef} source={previewVideoUrl} />
         )}
         <button

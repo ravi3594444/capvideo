@@ -170,7 +170,6 @@
 
 .cap-overlay .cap-line-backdrop {
   padding: .23em .45em;
-  border-radius: .32em;
   backdrop-filter: blur(8px);
 }
 

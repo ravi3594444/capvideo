@@ -23,6 +23,25 @@ import {
 } from './captions';
 import type { AudioGraphHandle, NoiseCleanStrength } from './audioEngine';
 
+export const VIDEO_EXPORT_DIMENSIONS = {
+  r916: [540, 960],
+  r11: [720, 720],
+  r169: [960, 540],
+} as const satisfies Record<AspectRatio, readonly [number, number]>;
+
+const WEBM_RECORDING_TYPES = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+
+function getWebMRecordingType() {
+  return typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement !== 'undefined'
+    && typeof HTMLCanvasElement.prototype.captureStream === 'function'
+    ? WEBM_RECORDING_TYPES.find(type => MediaRecorder.isTypeSupported(type))
+    : undefined;
+}
+
+export function canExportWebM() {
+  return Boolean(getWebMRecordingType());
+}
+
 export interface ExportOptions {
   video: HTMLVideoElement;
   captions: CaptionCue[];
@@ -58,16 +77,12 @@ export async function exportBurnedInWebM(
     onProgress,
   } = opts;
 
-  if (typeof MediaRecorder === 'undefined') {
-    throw new Error('This browser cannot record video via MediaRecorder. Use the .srt export instead.');
+  const mimeType = getWebMRecordingType();
+  if (!mimeType) {
+    throw new Error('This browser cannot export WebM video. You can still download subtitles below.');
   }
 
-  const dims: Record<AspectRatio, [number, number]> = {
-    r916: [540, 960],
-    r11: [720, 720],
-    r169: [960, 540],
-  };
-  const [width, height] = dims[aspect];
+  const [width, height] = VIDEO_EXPORT_DIMENSIONS[aspect];
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -107,11 +122,6 @@ export async function exportBurnedInWebM(
       throw new Error('Behind Subject could not load its person mask. Try another browser or choose a different caption style.');
     }
   }
-
-  const mime =
-    ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) =>
-      MediaRecorder.isTypeSupported(m)
-    ) || '';
 
   const streams: MediaStream[] = [canvas.captureStream(30)];
   let usedCleanAudio = false;
@@ -208,10 +218,7 @@ export async function exportBurnedInWebM(
   const combined = new MediaStream();
   streams.forEach((s) => s.getTracks().forEach((t) => combined.addTrack(t)));
 
-  const recorder = new MediaRecorder(
-    combined,
-    mime ? { mimeType: mime, videoBitsPerSecond: 2500000 } : { videoBitsPerSecond: 2500000 }
-  );
+  const recorder = new MediaRecorder(combined, { mimeType, videoBitsPerSecond: 2500000 });
   const chunks: Blob[] = [];
   recorder.ondataavailable = (e) => {
     if (e.data.size) chunks.push(e.data);
@@ -244,7 +251,14 @@ export async function exportBurnedInWebM(
   let animation = 0;
   let timer: number | undefined;
   let failExport: (error: Error) => void;
+  const wasConnected = video.isConnected;
+  const sourceUrl = video.src;
+  const playbackInterrupted = () => video.error || (wasConnected && !video.isConnected) || video.src !== sourceUrl;
   const drawFrame = () => {
+    if (playbackInterrupted()) {
+      failExport(new Error('Video export stopped because the clip was closed or changed.'));
+      return;
+    }
     const vw = video.videoWidth || 16;
     const vh = video.videoHeight || 9;
     const scale = Math.max(canvas.width / vw, canvas.height / vh);
@@ -311,7 +325,7 @@ export async function exportBurnedInWebM(
       if (rows.length && containerSpec.backdropColor) {
         ctx.fillStyle = containerSpec.backdropColor;
         ctx.beginPath();
-        ctx.roundRect(-boxWidth / 2, previousHeight, boxWidth, rowsHeight + backdropPadY * 2, fontPx * 0.32);
+        ctx.roundRect(-boxWidth / 2, previousHeight, boxWidth, rowsHeight + backdropPadY * 2, fontPx * containerSpec.backdropRadiusEm);
         ctx.fill();
       }
 
@@ -434,9 +448,11 @@ export async function exportBurnedInWebM(
     }
 
     const len = trimEnd - trimStart;
-    onProgress(len > 0 ? Math.min(100, ((video.currentTime - trimStart) / len) * 100) : 0);
+    onProgress(len > 0 ? Math.max(0, Math.min(100, ((video.currentTime - trimStart) / len) * 100)) : 0);
 
-    if (!video.paused && !video.ended && video.currentTime < trimEnd) {
+    if (video.currentTime >= trimEnd || video.ended) {
+      if (recorder.state !== 'inactive') recorder.stop();
+    } else if (!video.paused) {
       animation = requestAnimationFrame(drawFrame);
     }
   };
@@ -447,6 +463,7 @@ export async function exportBurnedInWebM(
   }
 
   return new Promise((resolve, reject) => {
+    let settled = false;
     const cleanup = () => {
       cancelAnimationFrame(animation);
       window.clearInterval(timer);
@@ -464,15 +481,23 @@ export async function exportBurnedInWebM(
     };
 
     recorder.onstop = () => {
+      if (settled) return;
+      settled = true;
       video.pause();
       cleanup();
+      if (!chunks.length) {
+        reject(new Error('The browser recorded an empty video. Try a longer clip or a different browser.'));
+        return;
+      }
       resolve({
-        blob: new Blob(chunks, { type: 'video/webm' }),
+        blob: new Blob(chunks, { type: mimeType }),
         usedCleanAudio,
         usedAiVoice,
       });
     };
     failExport = (error) => {
+      if (settled) return;
+      settled = true;
       recorder.onstop = null;
       if (recorder.state !== 'inactive') recorder.stop();
       video.pause();
@@ -492,15 +517,18 @@ export async function exportBurnedInWebM(
         recorder.start(250);
         animation = requestAnimationFrame(drawFrame);
         timer = window.setInterval(() => {
-          if (video.currentTime >= trimEnd - 0.1 || video.ended) {
+          if (playbackInterrupted()) {
+            failExport(new Error('Video export stopped because the clip was closed or changed.'));
+          } else if (video.currentTime >= trimEnd || video.ended) {
             window.clearInterval(timer);
             if (recorder.state !== 'inactive') recorder.stop();
+          } else if (video.paused) {
+            failExport(new Error('Playback paused during export. Try downloading again.'));
           }
         }, 200);
       })
       .catch(() => {
-        cleanup();
-        reject(
+        failExport(
           new Error('Could not start playback for export. Tap Play once, then retry export.')
         );
       });

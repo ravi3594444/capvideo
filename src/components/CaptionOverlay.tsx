@@ -123,7 +123,11 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit }
           {previousText && <span className="cap-previous" style={{ maxWidth: fit.previousWidth }}>{previousText}</span>}
           <span
             className={`cap-rows ${container.hasFullLineBackdrop ? 'cap-line-backdrop' : ''}`}
-            style={{ gap: `${CAPTION_LAYOUT.lineGap}em`, backgroundColor: container.backdropColor ?? undefined }}
+            style={{
+              gap: `${CAPTION_LAYOUT.lineGap}em`,
+              backgroundColor: container.backdropColor ?? undefined,
+              borderRadius: container.hasFullLineBackdrop ? `${container.backdropRadiusEm}em` : undefined,
+            }}
           >
             {page.rows.map((row, rowIndex) => {
               const depth = getDepthRowAppearance(config.style, rowIndex, config.accentColor);

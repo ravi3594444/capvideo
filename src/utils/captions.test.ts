@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ALLOWED_STYLES } from '../lib/validation';
 import {
   buildSrt,
   captionsFromSegments,
@@ -51,6 +52,25 @@ test('formatSec and formatSrtTime format timestamps accurately', () => {
   assert.equal(formatSec(12.34), '12.3s');
   assert.equal(formatSrtTime(0), '00:00:00,000');
   assert.equal(formatSrtTime(3661.25), '01:01:01,250');
+  assert.equal(formatSrtTime(59.9999), '00:01:00,000');
+});
+
+test('SRT and VTT exports clip cues to the selected video range', () => {
+  const cues = [
+    { id: 'before', start: 1, end: 1.9, text: 'Before' },
+    { id: 'opening', start: 1.8, end: 2.35, text: 'Opening phrase' },
+    { id: 'closing', start: 3.7, end: 5, text: 'Closing phrase' },
+    { id: 'after', start: 4.3, end: 5.2, text: 'After' },
+  ];
+  assert.equal(buildSrt(cues, 2, 4), [
+    '1\n00:00:00,000 --> 00:00:00,350\nOpening phrase\n',
+    '2\n00:00:01,700 --> 00:00:02,000\nClosing phrase\n',
+  ].join('\n'));
+  assert.equal(buildVtt(cues, 2, 4), [
+    'WEBVTT',
+    '00:00:00.000 --> 00:00:00.350\nOpening phrase',
+    '00:00:01.700 --> 00:00:02.000\nClosing phrase\n',
+  ].join('\n\n'));
 });
 
 test('buildSrt and parseSrt round-trip with trim offset', () => {
@@ -221,12 +241,46 @@ test('parseStudioDraft validates and sanitizes corrupted or malformed drafts', (
 test('createNextCue and snapCueStartToTime advance sequentially and snap cleanly', () => {
   const existing = [{ id: 'c1', start: 0.2, end: 2.2, text: 'First' }];
   const appended = createNextCue(existing, 0, 0, 10, false);
+  assert.ok(appended);
   assert.equal(appended.start, 2.2);
   assert.equal(appended.end, 4.2);
 
   const snapped = snapCueStartToTime(existing[0], 5.4, 8.0);
   assert.equal(snapped.start, 5.4);
   assert.equal(snapped.end, 7.4);
+
+  const snappedAtEnd = snapCueStartToTime(existing[0], 7.96, 8.0);
+  assert.equal(snappedAtEnd.start, 7.8);
+  assert.equal(snappedAtEnd.end, 8.0);
+});
+
+test('splitCaption keeps short cues inside their original timing', () => {
+  const cue = { id: 'short', start: 6.8, end: 7, text: 'Two words' };
+  const split = splitCaption(cue);
+  assert.ok(split);
+  assert.equal(split[0].start, cue.start);
+  assert.equal(split[0].end, split[1].start);
+  assert.equal(split[1].end, cue.end);
+});
+
+test('createNextCue places video captions in available gaps within the trim', () => {
+  const existing = [
+    { id: 'later', start: 3.65, end: 5.5, text: 'Later' },
+    { id: 'earlier', start: 0, end: 2.2, text: 'Earlier' },
+    { id: 'overlap', start: 1.5, end: 2.8, text: 'Overlapping' },
+  ];
+  const gap = createNextCue(existing, 2.6, 1, 7, true, 5);
+  assert.ok(gap);
+  assert.equal(gap.start, 2.8);
+  assert.equal(gap.end, 3.65);
+
+  const tail = createNextCue(existing, 7, 1, 7, true, 6.4);
+  assert.ok(tail);
+  assert.ok(Math.abs(tail.start - 6.2) < 1e-9);
+  assert.equal(tail.end, 6.4);
+
+  const full = [...existing, { id: 'middle', start: 2.8, end: 3.65, text: 'Middle' }];
+  assert.equal(createNextCue(full, 0, 1, 7, true, 5.5), null);
 });
 
 test('curated headline, outline, and label treatments resolve from saved style settings', () => {
@@ -246,6 +300,32 @@ test('curated headline, outline, and label treatments resolve from saved style s
   assert.equal(comicWord.displayText, 'WORD');
   const label = settings('pack-white-label');
   assert.equal(getCaptionContainerSpec(label.style, label.effect, label.accentColor).backdropColor, '#f9f8f6');
+});
+
+test('featured preset settings use existing saved styles and create distinct caption treatments', () => {
+  assert.equal(new Set(CURATED_PRESET_PACKS.map(pack => pack.id)).size, CURATED_PRESET_PACKS.length);
+  assert.ok(CURATED_PRESET_PACKS.every(pack => pack.apply.style && ALLOWED_STYLES.includes(pack.apply.style)));
+  const featured = CURATED_PRESET_PACKS.filter(pack => pack.featured);
+  assert.equal(featured.length, 4);
+  assert.equal(new Set(featured.map(pack => pack.intent)).size, 3);
+
+  const config = (id: string) => ({ ...DEFAULT_STYLE_CONFIG, ...CURATED_PRESET_PACKS.find(pack => pack.id === id)?.apply });
+  const broadcast = config('pack-broadcast');
+  const conversation = config('pack-conversation');
+  assert.equal(getCaptionContainerSpec(broadcast.style, broadcast.effect, broadcast.accentColor).backdropColor, '#161a22e6');
+  assert.equal(getCaptionContainerSpec(conversation.style, conversation.effect, conversation.accentColor).backdropColor, '#104a44e6');
+
+  const beat = { word: 'spoken', wordIndex: 1, activeWordIndex: 1 };
+  const press = config('pack-press-card');
+  const pressPlate = getCaptionContainerSpec(press.style, press.effect, press.accentColor);
+  assert.equal(pressPlate.backdropColor, '#f5e9d4');
+  assert.equal(pressPlate.backdropRadiusEm, 0.12);
+  assert.equal(getWordVisualSpec({ ...press, ...beat }).color, '#171214');
+
+  const signalPill = getWordVisualSpec({ ...config('pack-signal-highlight'), ...beat });
+  assert.equal(signalPill.backgroundColor, '#ffdc75');
+  assert.equal(signalPill.borderRadiusEm, 0.5);
+  assert.equal(getWordVisualSpec({ ...config('pack-heavy-outline'), ...beat }).shadowMode, 'heavy-outline');
 });
 
 test('getWordVisualSpec supports zero-background minimal, cinema bar, and spoken-moment font switching', () => {

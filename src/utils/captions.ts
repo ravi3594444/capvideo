@@ -302,7 +302,7 @@ export const CAPTION_STYLE_CATALOG: CaptionStyleMeta[] = [
   {
     id: 'st-hormozi',
     category: 'creator',
-    label: 'MrBeast Punch',
+    label: 'Condensed Punch',
     desc: 'Heavy uppercase condensed display + scale punch',
     noBackground: true,
     defaultReveal: 'flash',
@@ -362,30 +362,93 @@ export const CAPTION_STYLE_CATALOG: CaptionStyleMeta[] = [
   },
 ];
 
+export type PresetIntent = 'clean' | 'social' | 'expressive';
+
 export interface CuratedPresetPack {
   id: string;
   label: string;
   subtitle: string;
+  intent: PresetIntent;
+  sampleText: string;
+  featured?: boolean;
   apply: Partial<StyleConfig>;
 }
 
 export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   {
+    id: 'pack-broadcast',
+    label: 'Broadcast',
+    subtitle: 'Steady white subtitles on a charcoal matte',
+    intent: 'clean',
+    sampleText: 'Here’s the story.',
+    featured: true,
+    apply: { style: 'st-cinema', fontFamily: 'manrope', position: 'pos-bottom', revealMode: 'flash', effect: 'fadeIn', wordsPerPage: '4', pageLayout: 'replace', fontSize: 22, accentColor: '#161a22', wordSpacing: 0.19, spotlightAuto: false },
+  },
+  {
+    id: 'pack-signal-highlight',
+    label: 'Signal Highlight',
+    subtitle: 'A warm pill tracks the word being spoken',
+    intent: 'social',
+    sampleText: 'Make words count.',
+    featured: true,
+    apply: { style: 'st-highlight', fontFamily: 'manrope', position: 'pos-third', revealMode: 'karaoke', effect: 'scaleUp', wordsPerPage: '3', pageLayout: 'replace', fontSize: 26, accentColor: '#ffdc75', wordSpacing: 0.2 },
+  },
+  {
+    id: 'pack-press-card',
+    label: 'Press Card',
+    subtitle: 'Dark serif lettering on an ivory title strip',
+    intent: 'expressive',
+    sampleText: 'A closer look.',
+    featured: true,
+    apply: { style: 'st-editorial', fontFamily: 'editorial', position: 'pos-third', revealMode: 'flash', effect: 'maskSlide', wordsPerPage: '4', pageLayout: 'replace', fontSize: 25, accentColor: '#f5e9d4', wordSpacing: 0.2, spotlightAuto: false },
+  },
+  {
+    id: 'pack-heavy-outline',
+    label: 'Heavy Outline',
+    subtitle: 'Condensed uppercase with a thick black edge',
+    intent: 'social',
+    sampleText: 'START RIGHT HERE',
+    featured: true,
+    apply: { style: 'st-hormozi', fontFamily: 'impact', position: 'pos-third', revealMode: 'flash', effect: 'none', wordsPerPage: '3', pageLayout: 'replace', fontSize: 28, accentColor: '#ffffff', wordSpacing: 0.18, spotlightAuto: false },
+  },
+  {
+    id: 'pack-conversation',
+    label: 'Conversation',
+    subtitle: 'Soft teal behind calm, sentence-case dialogue',
+    intent: 'clean',
+    sampleText: 'Tell me more.',
+    apply: { style: 'st-cinema', fontFamily: 'system', position: 'pos-bottom', revealMode: 'flash', effect: 'none', wordsPerPage: '4', pageLayout: 'replace', fontSize: 21, accentColor: '#104a44', wordSpacing: 0.17, spotlightAuto: false },
+  },
+  {
+    id: 'pack-neon-club',
+    label: 'Neon Club',
+    subtitle: 'Pulsing neon colour in a crisp mono face',
+    intent: 'expressive',
+    sampleText: 'Meet after dark.',
+    apply: { style: 'st-neon', fontFamily: 'mono', position: 'pos-third', revealMode: 'spotlight', effect: 'neonPulse', wordsPerPage: '3', pageLayout: 'replace', fontSize: 25, accentColor: '#90fbe1', wordSpacing: 0.22 },
+  },
+  {
     id: 'pack-behind-subject',
     label: 'Behind Subject',
     subtitle: 'Oversized captions drift behind the person',
+    intent: 'expressive',
+    sampleText: 'Step into focus.',
     apply: { style: 'st-behind-subject', fontFamily: 'impact', position: 'pos-centre', fontSize: 34, revealMode: 'flash', effect: 'none', pageLayout: 'replace', blendMode: 'normal', accentColor: '#e7fa69' },
   },
   {
     id: 'pack-hero-moment',
     label: 'Hero Moment',
     subtitle: 'Punch in on the whole phrase at a key word',
+    intent: 'expressive',
+    sampleText: 'This changes everything.',
     apply: { style: 'st-hero-moment', fontFamily: 'manrope', position: 'pos-centre', fontSize: 28, revealMode: 'flash', effect: 'none', pageLayout: 'replace', blendMode: 'normal', accentColor: '#fff279' },
   },
   {
     id: 'pack-mrbeast',
-    label: 'MrBeast Punch',
+    label: 'Punch Cut',
     subtitle: 'Short phrases, with one bright word on the beat',
+    intent: 'social',
+    sampleText: 'MAKE IT BIG',
     apply: {
       style: 'st-hormozi',
       fontFamily: 'impact',
@@ -401,8 +464,10 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   },
   {
     id: 'pack-spotlight',
-    label: 'Spotlight Mix',
+    label: 'Spotlight Serif',
     subtitle: 'Colored key words with a serif accent',
+    intent: 'expressive',
+    sampleText: 'Find the detail.',
     apply: {
       style: 'st-font-switch',
       fontFamily: 'manrope',
@@ -417,8 +482,10 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   },
   {
     id: 'pack-pop-word',
-    label: 'One-Word Pop',
+    label: 'One-Word Bounce',
     subtitle: 'Rapid centered single-word kinetic hook',
+    intent: 'social',
+    sampleText: 'Say it louder.',
     apply: {
       style: 'st-pop',
       fontFamily: 'impact',
@@ -435,6 +502,8 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
     id: 'pack-editorial',
     label: 'Editorial Clean',
     subtitle: 'Clean text with the previous phrase above it',
+    intent: 'clean',
+    sampleText: 'Let me explain.',
     apply: {
       style: 'st-minimal',
       fontFamily: 'manrope',
@@ -451,6 +520,8 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
     id: 'pack-difference',
     label: 'Difference Invert',
     subtitle: 'Inverts colors over bright footage automatically',
+    intent: 'expressive',
+    sampleText: 'Turn it around.',
     apply: {
       style: 'st-hormozi',
       fontFamily: 'impact',
@@ -466,7 +537,9 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   {
     id: 'pack-cyber',
     label: 'Glitch Decode',
-    subtitle: 'Scramble + RGB split reveal in crisp monospace',
+    subtitle: 'RGB split reveal in crisp monospace',
+    intent: 'expressive',
+    sampleText: 'Trace the signal.',
     apply: {
       style: 'st-typewriter',
       fontFamily: 'mono',
@@ -483,75 +556,103 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
     id: 'pack-color-spotlight',
     label: 'Color Spotlight',
     subtitle: 'One accent draws the eye while the words stay the same size',
+    intent: 'social',
+    sampleText: 'Focus on progress.',
     apply: { position: 'pos-third', style: 'st-minimal', fontFamily: 'manrope', revealMode: 'spotlight', effect: 'none', fontSize: 23, accentColor: '#bcf57a', wordSpacing: 0.2 },
   },
   {
     id: 'pack-quiet-reveal',
     label: 'Quiet Reveal',
-    subtitle: 'Clean white type, one word at a time',
+    subtitle: 'White text builds one spoken word at a time',
+    intent: 'clean',
+    sampleText: 'Give it time.',
     apply: { position: 'pos-third', style: 'st-minimal', fontFamily: 'manrope', revealMode: 'build', effect: 'fadeIn', fontSize: 21, wordSpacing: 0.21 },
   },
   {
     id: 'pack-headline-beat',
     label: 'Headline Beat',
-    subtitle: 'An oversized keyword on its own line',
+    subtitle: 'A larger keyword anchors a short phrase',
+    intent: 'social',
+    sampleText: 'Start with clarity.',
     apply: { position: 'pos-third', style: 'st-minimal', fontFamily: 'manrope', revealMode: 'flash', effect: 'scaleUp', fontSize: 23, accentColor: '#ffffff' },
   },
   {
     id: 'pack-comic-beat',
-    label: 'Comic Beat',
+    label: 'Comic Pop',
     subtitle: 'Violet letters with a white outline',
+    intent: 'social',
+    sampleText: 'One more time.',
     apply: { style: 'st-pop', fontFamily: 'impact', revealMode: 'pop', effect: 'flipUp', fontSize: 28, accentColor: '#ad92ff', position: 'pos-third' },
   },
   {
     id: 'pack-amber-stack',
     label: 'Amber Stack',
     subtitle: 'A condensed, amber headline',
+    intent: 'social',
+    sampleText: 'Take the leap.',
     apply: { position: 'pos-third', style: 'st-hormozi', fontFamily: 'impact', revealMode: 'flash', effect: 'maskSlide', fontSize: 22, accentColor: '#ffbc61' },
   },
   {
     id: 'pack-electric-blue',
     label: 'Electric Blue',
     subtitle: 'Cool-blue emphasis with a slight wave',
+    intent: 'expressive',
+    sampleText: 'Catch the current.',
     apply: { position: 'pos-third', style: 'st-font-snap', fontFamily: 'impact', revealMode: 'flash', effect: 'wave', fontSize: 22, accentColor: '#74c8ff' },
   },
   {
     id: 'pack-lavender-note',
     label: 'Lavender Note',
     subtitle: 'A soft pill on the key word as it is spoken',
+    intent: 'social',
+    sampleText: 'Remember this part.',
     apply: { position: 'pos-third', style: 'st-highlight', fontFamily: 'manrope', revealMode: 'karaoke', effect: 'fadeIn', fontSize: 21, accentColor: '#d3c1fd', wordSpacing: 0.2 },
   },
   {
     id: 'pack-white-label',
     label: 'White Label',
     subtitle: 'Dark text on a clean white strip',
+    intent: 'clean',
+    sampleText: 'A brief note.',
     apply: { position: 'pos-third', style: 'st-minimal', fontFamily: 'mono', revealMode: 'flash', effect: 'flipUp', fontSize: 19, accentColor: '#222222' },
   },
   {
     id: 'pack-red-stamp',
     label: 'Red Stamp',
     subtitle: 'A red tag that lands on each beat',
+    intent: 'social',
+    sampleText: 'Ready set go.',
     apply: { position: 'pos-third', style: 'st-typewriter', fontFamily: 'mono', revealMode: 'pop', effect: 'flipUp', fontSize: 24, accentColor: '#e23652' },
   },
   {
     id: 'pack-marker-mix',
-    label: 'Marker Mix',
+    label: 'Marker Notes',
     subtitle: 'Handwritten type with two-tone emphasis',
+    intent: 'expressive',
+    sampleText: 'Make a mark.',
     apply: { position: 'pos-third', style: 'st-kinetic-mix', fontFamily: 'manrope', revealMode: 'flash', effect: 'wave', fontSize: 26, wordSpacing: 0.19, accentColor: '#d7fb7d' },
   },
   {
     id: 'pack-dispatch',
     label: 'Dispatch',
     subtitle: 'An orange tag appears on the key word',
+    intent: 'social',
+    sampleText: 'Direct from here.',
     apply: { position: 'pos-third', style: 'st-highlight', fontFamily: 'mono', revealMode: 'karaoke', effect: 'maskSlide', fontSize: 20, accentColor: '#ffbf97' },
   },
   {
     id: 'pack-editorial-strip',
     label: 'Editorial Strip',
     subtitle: 'Cream serif lettering on a red masthead',
+    intent: 'expressive',
+    sampleText: 'The opening scene.',
     apply: { position: 'pos-third', style: 'st-editorial', fontFamily: 'editorial', revealMode: 'flash', effect: 'maskSlide', fontSize: 24, accentColor: '#9d2438' },
   },
 ];
+
+export function getCaptionPresetStyle(preset: CuratedPresetPack, textHeight?: number): StyleConfig {
+  return { ...DEFAULT_STYLE_CONFIG, textHeight, ...preset.apply };
+}
 
 export const REVEAL_MODE_OPTIONS: { id: RevealMode; label: string; desc: string }[] = [
   { id: 'karaoke', label: 'Karaoke', desc: 'Full line visible; active word pops' },
@@ -614,14 +715,29 @@ export function resolveEffectiveEffect(config: StyleConfig): EntranceEffect {
 export interface CaptionContainerSpec {
   hasFullLineBackdrop: boolean;
   backdropColor: string | null;
+  backdropRadiusEm: number;
+}
+
+function isLightColor(hex: string): boolean {
+  const red = parseInt(hex.slice(1, 3), 16) / 255;
+  const green = parseInt(hex.slice(3, 5), 16) / 255;
+  const blue = parseInt(hex.slice(5, 7), 16) / 255;
+  const linear = (channel: number) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue) > 0.179;
 }
 
 export function getCaptionContainerSpec(style: CaptionStyle, effect?: EntranceEffect, accentColor?: string): CaptionContainerSpec {
-  const backdropColor = style === 'st-cinema' ? 'rgba(10, 10, 14, 0.78)'
+  const hasDarkTint = style === 'st-cinema' && accentColor && /^#[\da-f]{6}$/i.test(accentColor) && !isLightColor(accentColor);
+  const isEditorialStrip = style === 'st-editorial' && effect === 'maskSlide';
+  const backdropColor = style === 'st-cinema' ? (hasDarkTint ? `${accentColor}e6` : 'rgba(10, 10, 14, 0.78)')
     : style === 'st-minimal' && effect === 'flipUp' ? '#f9f8f6'
-    : style === 'st-editorial' && effect === 'maskSlide' ? accentColor ?? '#9d2438'
+    : isEditorialStrip ? accentColor ?? '#9d2438'
     : null;
-  return { hasFullLineBackdrop: Boolean(backdropColor), backdropColor };
+  return {
+    hasFullLineBackdrop: Boolean(backdropColor),
+    backdropColor,
+    backdropRadiusEm: isEditorialStrip ? 0.12 : 0.32,
+  };
 }
 
 function usesHeadlineLayout(style: CaptionStyle, effect: EntranceEffect): boolean {
@@ -1269,7 +1385,7 @@ export function getWordVisualSpec(opts: {
     spec.shadowMode = 'none';
     spec.opacity = 1;
   } else if (style === 'st-editorial' && effect === 'maskSlide') {
-    spec.color = '#fff3e1';
+    spec.color = isLightColor(accentColor) ? '#171214' : '#fff3e1';
     spec.fontStyle = 'normal';
     spec.shadowMode = 'none';
     spec.scale = 1;
@@ -1294,7 +1410,8 @@ export function getWordVisualSpec(opts: {
       spec.shadowMode = 'outline';
     } else {
       spec.backgroundColor = accentColor;
-      if (usesKeywordTag) spec.borderRadiusEm = 0.35;
+      spec.color = isLightColor(accentColor) ? '#111111' : '#ffffff';
+      spec.borderRadiusEm = usesKeywordTag ? 0.35 : 0.5;
     }
   }
 
@@ -1405,42 +1522,38 @@ export function formatSec(t: number): string {
 }
 
 export function formatSrtTime(t: number): string {
-  const clamped = Math.max(0, Number.isFinite(t) ? t : 0);
-  const h = Math.floor(clamped / 3600);
-  const m = Math.floor((clamped % 3600) / 60);
-  const s = Math.floor(clamped % 60);
-  const ms = Math.round((clamped % 1) * 1000);
+  const totalMs = Math.round(Math.max(0, Number.isFinite(t) ? t : 0) * 1000);
+  const h = Math.floor(totalMs / 3_600_000);
+  const m = Math.floor(totalMs / 60_000) % 60;
+  const s = Math.floor(totalMs / 1000) % 60;
+  const ms = totalMs % 1000;
   const pad = (n: number, len: number) => String(n).padStart(len, '0');
-  return `${pad(h, 2)}:${pad(m, 2)}:${pad(s, 2)},${pad(ms === 1000 ? 999 : ms, 3)}`;
+  return `${pad(h, 2)}:${pad(m, 2)}:${pad(s, 2)},${pad(ms, 3)}`;
 }
 
 export function formatVttTime(t: number): string {
   return formatSrtTime(t).replace(',', '.');
 }
 
-export function buildSrt(captions: CaptionCue[], trimStart = 0): string {
+function subtitleCuesInRange(captions: CaptionCue[], trimStart: number, trimEnd: number) {
   return captions
-    .filter((c) => c.text.trim().length > 0)
-    .slice()
-    .sort((a, b) => a.start - b.start)
-    .map((c, idx) => {
-      const startStr = formatSrtTime(c.start - trimStart);
-      const endStr = formatSrtTime(Math.max(c.start - trimStart + 0.1, c.end - trimStart));
-      return `${idx + 1}\n${startStr} --> ${endStr}\n${c.text.trim()}\n`;
-    })
+    .flatMap((cue) => {
+      const start = Math.max(0, cue.start - trimStart);
+      const end = Math.min(cue.end, trimEnd) - trimStart;
+      const text = cue.text.trim();
+      return text && Math.round(end * 1000) > Math.round(start * 1000) ? [{ start, end, text }] : [];
+    }).sort((a, b) => a.start - b.start);
+}
+
+export function buildSrt(captions: CaptionCue[], trimStart = 0, trimEnd = Infinity): string {
+  return subtitleCuesInRange(captions, trimStart, trimEnd)
+    .map(({ start, end, text }, index) => `${index + 1}\n${formatSrtTime(start)} --> ${formatSrtTime(end)}\n${text}\n`)
     .join('\n');
 }
 
-export function buildVtt(captions: CaptionCue[], trimStart = 0): string {
-  const body = captions
-    .filter((c) => c.text.trim().length > 0)
-    .slice()
-    .sort((a, b) => a.start - b.start)
-    .map((c) => {
-      const startStr = formatVttTime(c.start - trimStart);
-      const endStr = formatVttTime(Math.max(c.start - trimStart + 0.1, c.end - trimStart));
-      return `${startStr} --> ${endStr}\n${c.text.trim()}`;
-    })
+export function buildVtt(captions: CaptionCue[], trimStart = 0, trimEnd = Infinity): string {
+  const body = subtitleCuesInRange(captions, trimStart, trimEnd)
+    .map(({ start, end, text }) => `${formatVttTime(start)} --> ${formatVttTime(end)}\n${text}`)
     .join('\n\n');
   return body ? `WEBVTT\n\n${body}\n` : 'WEBVTT\n\n';
 }
@@ -1797,21 +1910,23 @@ export function getActiveWordIndex(caption: CaptionCue, currentTime: number): nu
 
 export function splitCaption(caption: CaptionCue): [CaptionCue, CaptionCue] | null {
   const words = caption.text.trim().split(/\s+/).filter(Boolean);
-  if (words.length < 2) return null;
+  if (words.length < 2 || caption.end <= caption.start) return null;
   const mid = Math.ceil(words.length / 2);
   const timed = getTimedCaptionWords(caption, words);
   const tMid = Math.round((timed?.[mid]?.start ?? ((caption.start + caption.end) / 2)) * 100) / 100;
+  const minimumSpan = Math.min(timed ? 0.01 : 0.2, (caption.end - caption.start) / 2);
+  const splitTime = Math.max(caption.start + minimumSpan, Math.min(caption.end - minimumSpan, tMid));
   const first: CaptionCue = {
     id: caption.id,
     start: caption.start,
-    end: Math.max(caption.start + (timed ? 0.01 : 0.2), tMid),
+    end: splitTime,
     text: words.slice(0, mid).join(' '),
     keyWords: caption.keyWords,
   };
   const second: CaptionCue = {
     id: createCueId(mid),
-    start: first.end,
-    end: Math.max(first.end + 0.2, caption.end),
+    start: splitTime,
+    end: caption.end,
     text: words.slice(mid).join(' '),
     keyWords: caption.keyWords,
   };
@@ -1985,30 +2100,40 @@ export function createNextCue(
   currentTime: number,
   trimStart: number,
   duration: number,
-  hasVideo: boolean
-): CaptionCue {
-  let t = hasVideo ? currentTime : trimStart;
-  const lastEnd = captions.length ? Math.max(...captions.map((c) => c.end)) : 0;
-  const inside = captions.some((c) => t >= c.start && t < c.end);
-  if ((!hasVideo && captions.length > 0) || (inside && lastEnd > t)) {
-    t = lastEnd;
+  hasVideo: boolean,
+  trimEnd = duration,
+): CaptionCue | null {
+  const clipStart = Math.max(0, trimStart);
+  const id = createCueId(captions.length);
+  if (!hasVideo) {
+    const start = captions.reduce((latest, cue) => Math.max(latest, cue.end), clipStart);
+    return { id, start, end: start + 2, text: '' };
   }
 
-  const start = Math.round(Math.max(0, t) * 10) / 10;
-  let end = Math.round((start + 2) * 10) / 10;
-  if (duration > 0) {
-    end = Math.min(Math.round(duration * 10) / 10, end);
+  const clipEnd = Math.min(duration, trimEnd);
+  const playhead = Math.max(clipStart, Math.min(currentTime, clipEnd));
+  const minimumSpan = 0.2;
+  const gaps: { start: number; end: number }[] = [];
+  let gapStart = clipStart;
+  for (const cue of captions.slice().sort((a, b) => a.start - b.start)) {
+    if (cue.start >= clipEnd) break;
+    if (cue.start - gapStart >= minimumSpan - 1e-9) gaps.push({ start: gapStart, end: cue.start });
+    gapStart = Math.max(gapStart, cue.end);
   }
-  if (end <= start) {
-    end = Math.round((start + 0.5) * 10) / 10;
-  }
+  if (clipEnd - gapStart >= minimumSpan - 1e-9) gaps.push({ start: gapStart, end: clipEnd });
 
-  return {
-    id: createCueId(captions.length),
-    start,
-    end,
-    text: '',
-  };
+  // Keep a playhead inside the gap when possible. A small adjustment near
+  // its end leaves enough on-screen time for the caption to be legible.
+  let nearest: CaptionCue | null = null;
+  let distance = Infinity;
+  for (const gap of gaps) {
+    const start = Math.max(gap.start, Math.min(playhead, gap.end - minimumSpan));
+    const delta = Math.abs(start - playhead);
+    if (delta >= distance) continue;
+    distance = delta;
+    nearest = { id, start, end: Math.min(start + 2, gap.end), text: '' };
+  }
+  return nearest;
 }
 
 export function snapCueStartToTime(
@@ -2017,13 +2142,8 @@ export function snapCueStartToTime(
   duration?: number
 ): CaptionCue {
   const span = Math.max(0.4, cue.end - cue.start);
-  const nextStart = Math.round(Math.max(0, playheadTime) * 10) / 10;
-  let nextEnd = Math.round((nextStart + span) * 10) / 10;
-  if (typeof duration === 'number' && duration > 0.4) {
-    nextEnd = Math.min(Math.round(duration * 10) / 10, nextEnd);
-  }
-  if (nextEnd <= nextStart) {
-    nextEnd = Math.round((nextStart + 0.5) * 10) / 10;
-  }
+  const clipEnd = typeof duration === 'number' && duration > 0 ? duration : Infinity;
+  const nextStart = Math.min(Math.round(Math.max(0, playheadTime) * 10) / 10, Math.max(0, clipEnd - 0.2));
+  const nextEnd = Math.min(clipEnd, Math.round((nextStart + span) * 10) / 10);
   return { ...cue, start: nextStart, end: nextEnd };
 }
