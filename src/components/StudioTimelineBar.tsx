@@ -1,5 +1,5 @@
-import { useMemo, type MouseEvent } from 'react';
-import { Pause, PencilLine, Play, Repeat, SkipBack, SkipForward } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { Captions, Pause, PencilLine, Play, Repeat, SkipBack, SkipForward } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import {
@@ -26,6 +26,21 @@ interface StudioTimelineBarProps {
   onEditActiveCue: (cue: CaptionCue) => void;
 }
 
+function formatTimelineTime(seconds: number, fractional = false) {
+  const tenths = Math.round(Math.max(0, seconds) * 10);
+  const minutes = String(Math.floor(tenths / 600)).padStart(2, '0');
+  const remainder = String(Math.floor(tenths / 10) % 60).padStart(2, '0');
+  return `${minutes}:${remainder}${fractional ? `.${tenths % 10}` : ''}`;
+}
+
+const RULER_INTERVALS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+
+function getTimelineTicks(span: number, width: number) {
+  const targetStep = span / Math.max(2, Math.floor(width / 100));
+  const step = RULER_INTERVALS.find(candidate => candidate >= targetStep) ?? Math.ceil(targetStep / 3600) * 3600;
+  return Array.from({ length: Math.floor(span / step + 0.001) + 1 }, (_, index) => index * step);
+}
+
 export function PlaybackScrubber({
   currentTime,
   trimStart,
@@ -50,6 +65,58 @@ export function PlaybackScrubber({
   );
 }
 
+function TimelineRuler({
+  span,
+  currentTime,
+  playbackLocked,
+  onSeekTo,
+}: Pick<StudioTimelineBarProps, 'currentTime' | 'playbackLocked' | 'onSeekTo'> & { span: number }) {
+  const ruler = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(360);
+
+  useEffect(() => {
+    const element = ruler.current;
+    if (!element) return;
+    const resize = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    resize.observe(element);
+    return () => resize.disconnect();
+  }, []);
+
+  const ticks = getTimelineTicks(span, width);
+  const minorSpacing = (ticks[1] ?? span) / span * 20;
+
+  return (
+    <div
+      className="studio-timeline-ruler"
+      ref={ruler}
+      style={{ '--timeline-tick-space': `${minorSpacing}%` } as CSSProperties}
+    >
+      <div className="studio-timeline-ticks" aria-hidden="true">
+        {ticks.map(seconds => {
+          const position = Math.min(100, seconds / span * 100);
+          return (
+            <span
+              className="studio-timeline-tick"
+              key={seconds}
+              data-end={position > 89 || undefined}
+              style={{ left: `${position}%` }}
+            >
+              <span>{formatTimelineTime(seconds, Math.abs(seconds - Math.round(seconds)) > 0.005)}</span>
+            </span>
+          );
+        })}
+      </div>
+      <span className="studio-timeline-ruler-playhead" aria-hidden="true" />
+      <PlaybackScrubber
+        trimStart={0}
+        trimEnd={span}
+        duration={span}
+        {...{ currentTime, playbackLocked, onSeekTo }}
+      />
+    </div>
+  );
+}
+
 export function StudioTimelineBar({
   videoLoaded,
   duration,
@@ -67,10 +134,12 @@ export function StudioTimelineBar({
 }: StudioTimelineBarProps) {
   const sorted = useMemo(() => captions.slice().sort((a, b) => a.start - b.start), [captions]);
   const maxCueEnd = sorted.reduce((max, cue) => Math.max(max, cue.end), 0);
-  const timelineSpan = Math.max(1, duration || 0, trimEnd || 0, maxCueEnd);
+  const timelineSpan = Math.max(duration || 0, trimEnd || 0, maxCueEnd) || 1;
   const activeCue = findActiveCaption(sorted, currentTime);
   const activeIdx = activeCue ? sorted.findIndex(cue => cue.id === activeCue.id) : -1;
   const { clips, laneCount } = useMemo(() => getCaptionTimelineLayout(sorted, timelineSpan), [sorted, timelineSpan]);
+  const hasTimeline = videoLoaded || captions.length > 0;
+  const position = (seconds: number) => Math.max(0, Math.min(100, seconds / timelineSpan * 100));
 
   const jumpRelativeCue = (direction: -1 | 1) => {
     const target = activeIdx >= 0
@@ -82,111 +151,108 @@ export function StudioTimelineBar({
   };
 
   const handleTrackClick = (event: MouseEvent<HTMLDivElement>) => {
-    if (playbackLocked) return;
+    if (playbackLocked || !hasTimeline) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     if (!bounds.width) return;
     const ratio = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
     onSeekTo(Math.round(ratio * timelineSpan * 100) / 100, false);
   };
 
-  if (!videoLoaded && !captions.length) {
-    return (
-      <section aria-label="Timeline" className="workspace-timeline studio-timeline studio-timeline-empty">
-        <h3>Timeline</h3>
-        <p>Load a clip or add captions to see their timing.</p>
-      </section>
-    );
-  }
-
   return (
     <section aria-label="Timeline" className="workspace-timeline studio-timeline">
       <div className="studio-timeline-toolbar">
-        <div className="studio-timeline-controls" role="group" aria-label="Preview controls">
-          {videoLoaded && (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              disabled={playbackLocked}
-              onClick={onTogglePlay}
-              className="studio-transport-play"
-            >
-              {isPlaying ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-              {isPlaying ? 'Pause' : 'Play'}
-            </Button>
-          )}
-          {captions.length > 0 && (
-            <>
+        <h3 className="studio-timeline-title">Timeline</h3>
+        {hasTimeline && (
+          <div className="studio-timeline-controls" role="group" aria-label="Preview controls">
+            {captions.length > 0 && (
               <Button type="button" variant="ghost" size="icon" disabled={playbackLocked} title="Previous caption" aria-label="Previous caption" onClick={() => jumpRelativeCue(-1)}>
                 <SkipBack aria-hidden="true" />
               </Button>
+            )}
+            {videoLoaded && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                disabled={playbackLocked}
+                onClick={onTogglePlay}
+                className="studio-transport-play"
+              >
+                {isPlaying ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+                <span>{isPlaying ? 'Pause' : 'Play'}</span>
+              </Button>
+            )}
+            {captions.length > 0 && (
               <Button type="button" variant="ghost" size="icon" disabled={playbackLocked} title="Next caption" aria-label="Next caption" onClick={() => jumpRelativeCue(1)}>
                 <SkipForward aria-hidden="true" />
               </Button>
-            </>
+            )}
+            {videoLoaded && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                title="Loop clip"
+                aria-label="Loop"
+                aria-pressed={loopClip}
+                disabled={playbackLocked}
+                onClick={onToggleLoop}
+              >
+                <Repeat aria-hidden="true" />
+              </Button>
+            )}
+          </div>
+        )}
+        <div className="studio-timeline-readout">
+          {hasTimeline && (
+            <span className="studio-timeline-time">
+              <strong>{formatTimelineTime(currentTime, true)}</strong>
+              <span> / </span>
+              {formatTimelineTime(timelineSpan, true)}
+            </span>
           )}
-          {videoLoaded && (
+          {activeCue && (
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              title="Loop clip"
-              aria-label="Loop"
-              aria-pressed={loopClip}
+              size="sm"
               disabled={playbackLocked}
-              onClick={onToggleLoop}
+              onClick={() => onEditActiveCue(activeCue)}
+              aria-label="Edit caption"
+              title={activeCue.text || 'Edit current caption'}
+              className="studio-timeline-edit"
             >
-              <Repeat aria-hidden="true" />
+              <PencilLine aria-hidden="true" />
+              <span>Edit caption</span>
             </Button>
           )}
         </div>
-        <span className="studio-timeline-time">{formatSec(currentTime)} <span>/</span> {formatSec(videoLoaded && duration ? duration : timelineSpan)}</span>
-        {activeCue && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={playbackLocked}
-            onClick={() => onEditActiveCue(activeCue)}
-            aria-label="Edit caption"
-            title={activeCue.text || 'Edit current caption'}
-            className="studio-timeline-edit"
-          >
-            <PencilLine aria-hidden="true" />
-            <span>Edit caption</span>
-          </Button>
-        )}
       </div>
 
-      <div className="studio-timeline-seek">
-        <PlaybackScrubber
-          trimStart={videoLoaded ? trimStart : 0}
-          trimEnd={videoLoaded ? trimEnd : 0}
-          duration={videoLoaded ? duration : timelineSpan}
-          {...{ currentTime, playbackLocked, onSeekTo }}
-        />
-      </div>
-
-      {captions.length ? (
+      <div
+        className="studio-timeline-lanes"
+        style={{ '--timeline-playhead': `${position(currentTime)}%` } as CSSProperties}
+      >
+        <div className="studio-timeline-track-label" id="studio-timeline-caption-track-label">
+          <span className="studio-timeline-lane-name"><Captions size={15} aria-hidden="true" /><span>Captions</span></span>
+        </div>
         <div className="studio-timeline-scroller">
+          {hasTimeline ? (
+            <TimelineRuler span={timelineSpan} {...{ currentTime, playbackLocked, onSeekTo }} />
+          ) : (
+            <div className="studio-timeline-ruler" aria-hidden="true" />
+          )}
           <div
             data-testid="phrase-timeline-track"
+            role="group"
+            aria-labelledby="studio-timeline-caption-track-label"
             onClick={handleTrackClick}
             className="studio-timeline-track"
             data-locked={playbackLocked || undefined}
-            style={{ height: laneCount * 28 + 6 }}
+            data-ready={hasTimeline || undefined}
+            style={{ height: laneCount * 33 + 10 }}
           >
-            {trimEnd > trimStart && (
-              <span
-                aria-hidden="true"
-                className="studio-timeline-trim"
-                style={{
-                  left: `${Math.max(0, Math.min(100, (trimStart / timelineSpan) * 100))}%`,
-                  width: `${Math.max(0, Math.min(100, ((trimEnd - trimStart) / timelineSpan) * 100))}%`,
-                }}
-              />
-            )}
-
             {clips.map(({ cue, left, width, lane }, index) => (
               <button
                 key={cue.id}
@@ -199,22 +265,30 @@ export function StudioTimelineBar({
                 }}
                 title={`Line ${index + 1} (${formatSec(cue.start)}–${formatSec(cue.end)}): ${cue.text}`}
                 aria-current={activeCue?.id === cue.id ? 'true' : undefined}
-                style={{ left: `${left}%`, width: `${width}%`, top: lane * 28 + 5 }}
+                style={{ left: `${left}%`, width: `${width}%`, top: lane * 33 + 7 }}
               >
                 {cue.text || `Line ${index + 1}`}
               </button>
             ))}
-
-            <span
-              aria-hidden="true"
-              className="studio-timeline-playhead"
-              style={{ left: `${Math.max(0, Math.min(100, (currentTime / timelineSpan) * 100))}%` }}
-            />
+            {captions.length === 0 && (
+              <p className="studio-timeline-hint">
+                {videoLoaded ? 'Caption timings appear here as you add captions.' : 'Load a clip or add captions to see their timing.'}
+              </p>
+            )}
+            {videoLoaded && trimEnd > trimStart && (
+              <span
+                aria-hidden="true"
+                className="studio-timeline-trim"
+                style={{
+                  left: `${position(trimStart)}%`,
+                  width: `${position(trimEnd) - position(trimStart)}%`,
+                }}
+              />
+            )}
+            {hasTimeline && <span aria-hidden="true" className="studio-timeline-playhead" />}
           </div>
         </div>
-      ) : (
-        <p className="studio-timeline-hint">Caption timings appear here as you add captions.</p>
-      )}
+      </div>
     </section>
   );
 }

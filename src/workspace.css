@@ -168,34 +168,6 @@
   font-weight: 550;
 }
 
-.workspace-media-empty {
-  min-height: max(275px, min(42vh, 390px));
-  display: grid;
-  place-items: center;
-  background: #0c0c0c;
-  border-style: dashed;
-  border-color: #363636;
-}
-
-.workspace-video-settings {
-  border-top: 1px solid var(--workspace-line);
-  padding-top: 11px;
-}
-
-.workspace-video-settings summary {
-  min-height: 36px;
-  align-content: center;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 750;
-}
-
-.workspace-stage-card .glass-panel {
-  background: var(--workspace-background);
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
 @media (max-width: 600px) {
   .workspace-nav-inner { grid-template-columns: 1fr auto; gap: 0 10px; min-height: 82px; }
   .workspace-nav-links { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; gap: 25px; }

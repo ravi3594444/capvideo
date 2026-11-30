@@ -1,25 +1,27 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
   Clock,
   Copy,
+  Ellipsis,
   Eraser,
   FileText,
   Film,
   Merge,
   Mic,
+  Palette,
   Play,
   Plus,
   Redo2,
   Scissors,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Undo2,
   Upload,
   Wand2,
 } from 'lucide-react';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -49,6 +51,7 @@ import {
   createNextCue,
   createSampleCaptions,
   extractAutoKeyWords,
+  findActiveCaption,
   formatSec,
   isWordSpotlightKey,
   mergeCaptionWithNext,
@@ -164,6 +167,7 @@ export function CaptionsPanel({
   const [copiedSrt, setCopiedSrt] = useState(false);
   const [copiedTxt, setCopiedTxt] = useState(false);
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
+  const [toolbarPanel, setToolbarPanel] = useState<'sources' | 'tools' | null>(null);
   const srtInputRef = useRef<HTMLInputElement | null>(null);
   const recogRef = useRef<{ stop: () => void } | null>(null);
   const watcherRef = useRef<number | null>(null);
@@ -172,8 +176,8 @@ export function CaptionsPanel({
     if (!pendingFocusId) return;
     const el = document.getElementById(`cap-text-${pendingFocusId}`) as HTMLTextAreaElement | null;
     if (el) {
-      el.focus();
-      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'nearest' });
       setPendingFocusId(null);
     }
   }, [captions, pendingFocusId]);
@@ -539,6 +543,7 @@ export function CaptionsPanel({
       return;
     }
     onCaptionsChange(parsed);
+    setToolbarPanel(null);
     setStatusMsg(`Imported ${captionCount(parsed.length)} from ${file.name}.`);
   };
 
@@ -574,25 +579,17 @@ export function CaptionsPanel({
     }
   };
 
-  const sortedCaptions = captions.slice().sort((a, b) => a.start - b.start);
+  const sortedCaptions = useMemo(() => captions.slice().sort((a, b) => a.start - b.start), [captions]);
   const hasCaptions = sortedCaptions.length > 0;
+  const activeCueId = findActiveCaption(captions, currentTime)?.id;
   const autoAvailable = capabilities?.deepgram !== false;
   const sourceBusy = generating || listening;
 
   const captionSources = (
-    <div className="space-y-3">
-      <div className="caption-source-primary space-y-2.5" data-unavailable={!autoAvailable || undefined}>
-        <div className="flex items-start gap-2.5">
-          <span className="caption-source-icon"><Wand2 size={18} aria-hidden="true" /></span>
-          <div>
-            <p className="text-sm font-semibold">Automatic captions</p>
-            <p className="mt-0.5 text-xs caption-panel-muted">
-              {autoAvailable
-                ? 'Generate captions from the speech in your video.'
-                : 'Automatic captions are unavailable. You can still write or import captions.'}
-            </p>
-          </div>
-        </div>
+    <div className="caption-sources">
+      <div className="caption-source-primary">
+        <h3><Wand2 size={15} aria-hidden="true" /> Automatic captions</h3>
+        {!autoAvailable && <p className="text-xs caption-panel-muted">Automatic captions are unavailable.</p>}
         {autoAvailable && (
           videoFile ? (
             <>
@@ -612,18 +609,18 @@ export function CaptionsPanel({
                 </div>
                 <Button
                   type="button"
-                  size="lg"
+                  size="sm"
                   disabled={sourceBusy}
                   onClick={() => void handleAutoGenerate()}
-                  className="caption-primary-action flex-1"
+                  className="caption-primary-action h-9 flex-1"
                 >
                   {generating ? 'Generating…' : 'Generate captions'}
                 </Button>
               </div>
-              <p className="text-[11px] caption-panel-muted">Automatic captions send your clip to Deepgram.</p>
+              <p className="text-[11px] caption-panel-muted">Sends your clip to Deepgram for transcription.</p>
             </>
           ) : showVideoPicker ? (
-            <Button type="button" size="lg" onClick={onRequestVideo} className="caption-primary-action w-full">
+            <Button type="button" size="sm" onClick={onRequestVideo} className="caption-primary-action self-start">
               <Film aria-hidden="true" /> Choose a video
             </Button>
           ) : (
@@ -631,66 +628,88 @@ export function CaptionsPanel({
           )
         )}
       </div>
-      <div className="caption-source-alternatives">
+      <div className="caption-source-alternatives" role="group" aria-label="Other caption sources">
         {!hasCaptions && (
-          <Button type="button" variant="outline" size="lg" onClick={handleAddRow} disabled={sourceBusy}>
+          <Button type="button" variant="ghost" size="sm" onClick={handleAddRow} disabled={sourceBusy}>
             <Plus aria-hidden="true" /> Write a caption
           </Button>
         )}
-        <Button type="button" variant="outline" size="lg" onClick={() => setScriptOpen(true)} disabled={sourceBusy}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setScriptOpen(true)} disabled={sourceBusy}>
           <FileText aria-hidden="true" /> Paste script
         </Button>
-        <Button type="button" variant="outline" size="lg" onClick={() => srtInputRef.current?.click()} disabled={sourceBusy}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => srtInputRef.current?.click()} disabled={sourceBusy}>
           <Upload aria-hidden="true" /> Import SRT
         </Button>
         {hasVideo && SpeechRec && !listening && (
-          <Button type="button" variant="outline" size="lg" onClick={startBrowserListening} disabled={generating}>
+          <Button type="button" variant="ghost" size="sm" onClick={startBrowserListening} disabled={generating}>
             <Mic aria-hidden="true" /> Use microphone
           </Button>
         )}
+        {!hasCaptions && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={sourceBusy}
+            onClick={() => {
+              onCaptionsChange(createSampleCaptions());
+              setStatusMsg('Loaded sample captions.');
+            }}
+          >
+            <Play aria-hidden="true" /> Try sample captions
+          </Button>
+        )}
       </div>
-      {!hasCaptions && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={sourceBusy}
-          onClick={() => {
-            onCaptionsChange(createSampleCaptions());
-            setStatusMsg('Loaded sample captions.');
-          }}
-          className="caption-panel-muted"
-        >
-          <Play aria-hidden="true" /> Try sample captions
-        </Button>
-      )}
     </div>
   );
 
   return (
-    <div className="caption-inspector space-y-4 @container/captions">
+    <div className="caption-inspector @container/captions">
       {(hasCaptions || canUndo || canRedo) && (
-        <div className="flex flex-wrap items-center justify-between gap-2" role="group" aria-label="Caption actions">
+        <div className="caption-toolbar" role="group" aria-label="Caption actions">
           {hasCaptions && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button type="button" variant="outline" onClick={handleAddRow} disabled={sourceBusy}>
+            <div className="caption-toolbar-start">
+              <Button type="button" size="sm" className="caption-primary-action" onClick={handleAddRow} disabled={sourceBusy}>
                 <Plus aria-hidden="true" /> Add line
               </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-expanded={toolbarPanel === 'sources'}
+                aria-controls="caption-source-options"
+                className="caption-import-button"
+                onClick={() => setToolbarPanel((open) => open === 'sources' ? null : 'sources')}
+              >
+                Import <ChevronDown aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-expanded={toolbarPanel === 'tools'}
+                aria-controls="caption-batch-options"
+                aria-label="Tools for all captions"
+                title="Tools for all captions"
+                onClick={() => setToolbarPanel((open) => open === 'tools' ? null : 'tools')}
+              >
+                <SlidersHorizontal aria-hidden="true" />
+              </Button>
               {onOpenStyles && (
-                <Button type="button" onClick={onOpenStyles} className="caption-primary-action">
-                  <Sparkles aria-hidden="true" /> Style captions
+                <Button type="button" variant="ghost" size="icon-sm" onClick={onOpenStyles} aria-label="Style captions" title="Style captions">
+                  <Palette aria-hidden="true" />
                 </Button>
               )}
             </div>
           )}
-          <div className="ml-auto flex items-center gap-0.5" role="group" aria-label="Caption edit history">
-            <Button type="button" variant="ghost" size="icon" disabled={!canUndo || sourceBusy} onClick={() => {
+          <div className="caption-toolbar-history" role="group" aria-label="Caption edit history">
+            <Button type="button" variant="ghost" size="icon-sm" disabled={!canUndo || sourceBusy} onClick={() => {
               onUndo();
               setStatusMsg('Undid caption edit.');
             }} aria-label="Undo caption edit" title="Undo (Ctrl+Z)">
               <Undo2 aria-hidden="true" />
             </Button>
-            <Button type="button" variant="ghost" size="icon" disabled={!canRedo || sourceBusy} onClick={() => {
+            <Button type="button" variant="ghost" size="icon-sm" disabled={!canRedo || sourceBusy} onClick={() => {
               onRedo();
               setStatusMsg('Redid caption edit.');
             }} aria-label="Redo caption edit" title="Redo (Ctrl+Shift+Z)">
@@ -700,20 +719,10 @@ export function CaptionsPanel({
         </div>
       )}
 
-      {hasCaptions ? (
-        <details className="caption-disclosure">
-          <summary>Add from video, script, or SRT <ChevronDown aria-hidden="true" /></summary>
-          <div className="space-y-3 p-3 pt-1">
-            <p className="text-xs caption-panel-muted">These sources replace the current captions. Use Undo to restore them.</p>
-            {captionSources}
-          </div>
-        </details>
-      ) : (
-        <section className="space-y-2.5" aria-labelledby="caption-source-title">
-          <h3 id="caption-source-title" className="workspace-section-label">Add captions</h3>
-          {captionSources}
-        </section>
-      )}
+      <section id="caption-source-options" className="caption-toolbar-content" aria-label="Caption sources" hidden={hasCaptions && toolbarPanel !== 'sources'}>
+        {hasCaptions && <p className="text-xs caption-panel-muted">Importing replaces the current captions. Undo restores them.</p>}
+        {captionSources}
+      </section>
       <input
         ref={srtInputRef}
         type="file"
@@ -728,139 +737,139 @@ export function CaptionsPanel({
         }}
       />
       {listening && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2.5">
+        <div className="caption-listening flex flex-wrap items-center gap-2">
           <Button type="button" variant="destructive" size="sm" onClick={() => stopBrowserListening('Microphone stopped.')}>
             Stop microphone
           </Button>
           {liveInterim && <p className="min-w-0 break-words text-xs">Hearing “{liveInterim}”</p>}
         </div>
       )}
-      <div role="status" aria-live="polite" className="empty:hidden">
+      <div role="status" aria-live="polite" className="caption-status empty:hidden">
         {statusMsg && (
-          <Alert role="presentation" className="py-2.5">
-            <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span>{statusMsg}</span>
-              {missingEnv && (
-                <Button type="button" variant="link" size="xs" onClick={onOpenDeployGuide} className="h-auto p-0">
-                  View {missingEnv} Vercel setup
-                </Button>
-              )}
-            </AlertDescription>
-          </Alert>
+          <>
+            <span>{statusMsg}</span>
+            {missingEnv && (
+              <Button type="button" variant="link" size="xs" onClick={onOpenDeployGuide} className="h-auto p-0">
+                View {missingEnv} Vercel setup
+              </Button>
+            )}
+          </>
         )}
       </div>
 
       {hasCaptions && (
-        <section className="space-y-2.5" aria-labelledby="caption-lines-title">
-          <h3 id="caption-lines-title" className="workspace-section-label">
-            {captionCount(sortedCaptions.length)}
-          </h3>
-          <details className="caption-disclosure">
-            <summary>Tools for all captions <ChevronDown aria-hidden="true" /></summary>
-            <div className="space-y-3 px-3 pb-3">
-              <fieldset className="space-y-1.5" disabled={sourceBusy}>
-                <legend className="mb-1.5 text-xs font-medium caption-panel-muted">Words per phrase</legend>
-                <div className="flex flex-wrap items-center gap-1">
-                  {DENSITY_OPTIONS.map((option) => (
-                    <Button
-                      key={option.value}
-                      type="button"
-                      variant={wordsPerPage === option.value ? 'default' : 'outline'}
-                      size="sm"
-                      aria-pressed={wordsPerPage === option.value}
-                      onClick={() => handleDensityRegroup(option.value)}
-                      className={wordsPerPage === option.value ? 'caption-primary-action' : undefined}
-                    >
-                      {option.label}
-                    </Button>
-                  ))}
-                </div>
-              </fieldset>
-              <fieldset disabled={sourceBusy}>
-                <legend className="mb-1.5 text-xs font-medium caption-panel-muted">Clean up text</legend>
-                <div className="flex flex-wrap gap-1">
-                  <Button type="button" variant="outline" size="sm" onClick={handleRemoveFillers}>
-                    <Eraser aria-hidden="true" /> Remove filler words
+        <section aria-label="Caption transcript">
+          <div id="caption-batch-options" className="caption-toolbar-content caption-batch-tools" hidden={toolbarPanel !== 'tools'}>
+            <fieldset className="space-y-1.5" disabled={sourceBusy}>
+              <legend className="mb-1.5 text-xs font-medium caption-panel-muted">Words per phrase</legend>
+              <div className="flex flex-wrap items-center gap-1">
+                {DENSITY_OPTIONS.map((option) => (
+                  <Button
+                    key={option.value}
+                    type="button"
+                    variant={wordsPerPage === option.value ? 'default' : 'outline'}
+                    size="sm"
+                    aria-pressed={wordsPerPage === option.value}
+                    onClick={() => handleDensityRegroup(option.value)}
+                    className={wordsPerPage === option.value ? 'caption-primary-action' : undefined}
+                  >
+                    {option.label}
                   </Button>
-                  <Button type="button" variant="outline" size="sm" disabled={polishing} onClick={() => void handleQuickAiPolish()}>
-                    <Wand2 aria-hidden="true" /> {polishing ? 'Checking…' : 'Fix spelling with AI'}
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" disabled={pickingKeywords} onClick={() => void handleAutoPickSpotlightKeywords()}>
-                    <Sparkles aria-hidden="true" /> {pickingKeywords ? 'Picking words…' : 'Pick Spotlight words'}
-                  </Button>
-                </div>
-              </fieldset>
-              <fieldset disabled={sourceBusy}>
-                <legend className="mb-1.5 text-xs font-medium caption-panel-muted">Shift all timings</legend>
-                <div className="flex flex-wrap gap-1">
-                  <Button type="button" variant="outline" size="sm" onClick={() => {
-                    onCaptionsChange(shiftCaptions(captions, -0.2, duration || undefined));
-                    setStatusMsg('Shifted captions 0.2 seconds earlier.');
-                  }}>0.2s earlier</Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => {
-                    onCaptionsChange(shiftCaptions(captions, 0.2, duration || undefined));
-                    setStatusMsg('Shifted captions 0.2 seconds later.');
-                  }}>0.2s later</Button>
-                </div>
-              </fieldset>
-              <fieldset disabled={sourceBusy}>
-                <legend className="mb-1.5 text-xs font-medium caption-panel-muted">Copy or clear</legend>
-                <div className="flex flex-wrap gap-1">
-                  <Button type="button" variant="outline" size="sm" onClick={() => void handleCopyTranscript()}>
-                    {copiedTxt ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-                    {copiedTxt ? 'Copied text' : 'Copy text'}
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => void handleCopySrt()}>
-                    {copiedSrt ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-                    {copiedSrt ? 'Copied SRT' : 'Copy SRT'}
-                  </Button>
-                  <Button type="button" variant="destructive" size="sm" onClick={() => {
-                    onCaptionsChange([]);
-                    setStatusMsg('Cleared all captions. Use Undo to restore them.');
-                  }}>Clear captions</Button>
-                </div>
-              </fieldset>
-            </div>
-          </details>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset disabled={sourceBusy}>
+              <legend className="mb-1.5 text-xs font-medium caption-panel-muted">Clean up text</legend>
+              <div className="flex flex-wrap gap-1">
+                <Button type="button" variant="outline" size="sm" onClick={handleRemoveFillers}>
+                  <Eraser aria-hidden="true" /> Remove filler words
+                </Button>
+                <Button type="button" variant="outline" size="sm" disabled={polishing} onClick={() => void handleQuickAiPolish()}>
+                  <Wand2 aria-hidden="true" /> {polishing ? 'Checking…' : 'Fix spelling with AI'}
+                </Button>
+                <Button type="button" variant="outline" size="sm" disabled={pickingKeywords} onClick={() => void handleAutoPickSpotlightKeywords()}>
+                  <Sparkles aria-hidden="true" /> {pickingKeywords ? 'Picking words…' : 'Pick Spotlight words'}
+                </Button>
+              </div>
+            </fieldset>
+            <fieldset disabled={sourceBusy}>
+              <legend className="mb-1.5 text-xs font-medium caption-panel-muted">Shift all timings</legend>
+              <div className="flex flex-wrap gap-1">
+                <Button type="button" variant="outline" size="sm" onClick={() => {
+                  onCaptionsChange(shiftCaptions(captions, -0.2, duration || undefined));
+                  setStatusMsg('Shifted captions 0.2 seconds earlier.');
+                }}>0.2s earlier</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => {
+                  onCaptionsChange(shiftCaptions(captions, 0.2, duration || undefined));
+                  setStatusMsg('Shifted captions 0.2 seconds later.');
+                }}>0.2s later</Button>
+              </div>
+            </fieldset>
+            <fieldset disabled={sourceBusy}>
+              <legend className="mb-1.5 text-xs font-medium caption-panel-muted">Copy or clear</legend>
+              <div className="flex flex-wrap gap-1">
+                <Button type="button" variant="outline" size="sm" onClick={() => void handleCopyTranscript()}>
+                  {copiedTxt ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                  {copiedTxt ? 'Copied text' : 'Copy text'}
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => void handleCopySrt()}>
+                  {copiedSrt ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                  {copiedSrt ? 'Copied SRT' : 'Copy SRT'}
+                </Button>
+                <Button type="button" variant="destructive" size="sm" onClick={() => {
+                  onCaptionsChange([]);
+                  setStatusMsg('Cleared all captions. Use Undo to restore them.');
+                }}>Clear captions</Button>
+              </div>
+            </fieldset>
+          </div>
 
           <ol className="caption-cue-list">
             {sortedCaptions.map((cue, index) => {
-              const isActive = currentTime >= cue.start && currentTime < cue.end;
+              const isActive = cue.id === activeCueId;
               const cueWords = cue.text.trim().split(/\s+/).filter(Boolean);
+              const timeRange = `${formatSec(cue.start)}–${formatSec(cue.end)}`;
               return (
                 <li
                   key={cue.id}
                   data-testid={`caption-row-${index}`}
                   aria-current={isActive ? 'true' : undefined}
-                  className="workspace-cue cue-row-opt caption-cue-card"
+                  className="cue-row-opt caption-cue"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 caption-panel-muted text-xs">
-                      <span className="font-medium">Line {index + 1}</span>
-                      <span className="font-mono tabular-nums">{formatSec(cue.start)}–{formatSec(cue.end)}</span>
-                    </div>
-                    {hasVideo && (
-                      <Button type="button" variant="ghost" size="sm" disabled={listening} onClick={() => onSeekTo(cue.start, true)} aria-label={`Play line ${index + 1}`}>
-                        <Play aria-hidden="true" /> Play
+                  <div className="caption-cue-row">
+                    {hasVideo ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={listening}
+                        onClick={() => onSeekTo(cue.start, true)}
+                        aria-label={`Play line ${index + 1}`}
+                        title={timeRange}
+                        className="caption-cue-time"
+                      >
+                        <Play aria-hidden="true" /> {formatSec(cue.start)}
                       </Button>
+                    ) : (
+                      <time dateTime={`PT${cue.start}S`} title={timeRange} className="caption-cue-time">{formatSec(cue.start)}</time>
                     )}
+                    <Label htmlFor={`cap-text-${cue.id}`} className="sr-only">Caption {index + 1} text</Label>
+                    <Textarea
+                      id={`cap-text-${cue.id}`}
+                      rows={1}
+                      placeholder="Enter caption text…"
+                      value={cue.text}
+                      disabled={sourceBusy}
+                      onChange={(event) => {
+                        const text = event.target.value;
+                        onCaptionsChange(captions.map((caption) => caption.id === cue.id ? { ...caption, text } : caption));
+                      }}
+                      className="caption-cue-text"
+                    />
                   </div>
-                  <Label htmlFor={`cap-text-${cue.id}`} className="sr-only">Caption {index + 1} text</Label>
-                  <Textarea
-                    id={`cap-text-${cue.id}`}
-                    rows={1}
-                    placeholder="Enter caption text…"
-                    value={cue.text}
-                    disabled={sourceBusy}
-                    onChange={(event) => {
-                      const text = event.target.value;
-                      onCaptionsChange(captions.map((caption) => caption.id === cue.id ? { ...caption, text } : caption));
-                    }}
-                    className="min-h-9 bg-background/80 px-2.5 py-1.5 text-sm"
-                  />
-                  <details className="caption-disclosure caption-cue-tools">
-                    <summary>Timing and edits <ChevronDown aria-hidden="true" /></summary>
-                    <fieldset disabled={sourceBusy} className="space-y-2.5 pb-1">
+                  <details className="caption-cue-tools" name="caption-cue-tools">
+                    <summary title="Timing and edits"><Ellipsis size={17} aria-hidden="true" /><span className="sr-only">Timing and edits for line {index + 1}</span></summary>
+                    <fieldset disabled={sourceBusy} className="caption-cue-controls">
                       <div className="flex flex-wrap items-end gap-2">
                         <div className="space-y-1">
                           <Label htmlFor={`cap-start-${cue.id}`} className="text-xs caption-panel-muted">Start (s)</Label>

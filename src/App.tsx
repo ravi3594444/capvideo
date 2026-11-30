@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button as AstryxButton } from '@astryxdesign/core/Button';
 import { Theme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral';
@@ -7,8 +7,12 @@ import {
   ArrowLeft,
   Captions,
   ChevronDown,
+  CircleHelp,
+  CloudUpload,
   Download,
   Film,
+  FolderOpen,
+  LogIn,
   Maximize2,
   Palette,
   Pause,
@@ -86,6 +90,8 @@ const ADVANCED_TABS = [
 ] as const;
 
 const INSPECTOR_TABS = [...WORKFLOW_TABS, ...ADVANCED_TABS];
+const INSPECTOR_MIN_WIDTH = 310;
+const DEFAULT_INSPECTOR_WIDTH = 360;
 
 function getInitialView(): AppView {
   if (typeof window === 'undefined') return 'landing';
@@ -127,6 +133,24 @@ function StudioApp() {
   const captionMediaVersion = mediaLoadVersion.current;
   const isCompact = useIsCompactLayout();
   const videoPickerRef = useRef<HTMLInputElement | null>(null);
+  const workspaceGridRef = useRef<HTMLDivElement>(null);
+  const inspectorResize = useRef<{ x: number; width: number } | null>(null);
+  const [workspaceWidth, setWorkspaceWidth] = useState(0);
+  const [preferredInspectorWidth, setPreferredInspectorWidth] = useState<number>();
+  const maxInspectorWidth = workspaceWidth ? Math.max(INSPECTOR_MIN_WIDTH, Math.min(570, Math.round(workspaceWidth * .43))) : 570;
+  const defaultInspectorWidth = workspaceWidth ? Math.max(330, Math.min(420, Math.round(workspaceWidth * .28))) : DEFAULT_INSPECTOR_WIDTH;
+  const inspectorWidth = Math.max(INSPECTOR_MIN_WIDTH, Math.min(maxInspectorWidth, preferredInspectorWidth ?? defaultInspectorWidth));
+
+  useLayoutEffect(() => {
+    if (activeView !== 'studio' || isCompact) return;
+    const grid = workspaceGridRef.current;
+    if (!grid) return;
+    const updateWidth = () => setWorkspaceWidth(grid.clientWidth);
+    const observer = new ResizeObserver(updateWidth);
+    updateWidth();
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [activeView, isCompact]);
 
   const navigate = (view: AppView) => {
     if (activeView === 'studio' && view !== 'studio' && videoExportingRef.current) {
@@ -323,6 +347,24 @@ function StudioApp() {
     };
   }, []);
 
+  const playPreview = useCallback(async (video: HTMLVideoElement) => {
+    try {
+      if (audioGraphRef.current) await audioGraphRef.current.resumeIfNeeded();
+      if (videoExportingRef.current || videoRef.current !== video) return;
+      await video.play();
+      if (videoRef.current !== video || video.paused || videoExportingRef.current) return;
+      setIsPlaying(true);
+      const voice = voiceAudioRef.current;
+      if (voice && voiceoverEnabled && voiceoverUrl) {
+        voice.currentTime = Math.max(0, video.currentTime - trimStart);
+        void voice.play().catch(() => {});
+      }
+    } catch (error) {
+      if (videoRef.current !== video || (error instanceof DOMException && error.name === 'AbortError')) return;
+      toast.error('Could not play this video. Try a different clip or format.');
+    }
+  }, [trimStart, voiceoverEnabled, voiceoverUrl]);
+
   // Keyboard shortcuts: Space (play/pause), ArrowLeft/Right (±1s), Ctrl/Cmd+Z (Undo/Redo)
   useEffect(() => {
     if (activeView !== 'studio') return;
@@ -348,14 +390,16 @@ function StudioApp() {
         return;
       }
 
-      if (isEditingInput || target?.closest('button, [role="button"], a, summary, [role="slider"]')) return;
+      if (isEditingInput || target?.closest('button, [role="button"], a, summary, [role="slider"], [role="dialog"]')) return;
+      if (isCompact && mobilePane === 'edit' && inspectorTab !== 'captions') return;
 
       const vid = videoRef.current;
       if (!vid || !videoUrl) return;
       if (e.code === 'Space') {
         e.preventDefault();
         if (vid.paused) {
-          void vid.play().then(() => setIsPlaying(true));
+          if (vid.currentTime < trimStart || (trimEnd > trimStart && vid.currentTime >= trimEnd - 0.05)) vid.currentTime = trimStart;
+          void playPreview(vid);
         } else {
           vid.pause();
           setIsPlaying(false);
@@ -374,7 +418,7 @@ function StudioApp() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeView, videoUrl, trimStart, trimEnd, duration, handleUndo, handleRedo]);
+  }, [activeView, videoUrl, trimStart, trimEnd, duration, handleUndo, handleRedo, playPreview, isCompact, mobilePane, inspectorTab]);
 
   const handleFileSelected = (file: File) => {
     if (videoExportingRef.current) return;
@@ -471,23 +515,14 @@ function StudioApp() {
     if (videoExportingRef.current) return;
     const vid = videoRef.current;
     if (!vid || !videoUrl) return;
-    if (audioGraphRef.current) {
-      await audioGraphRef.current.resumeIfNeeded();
-    }
-    const va = voiceAudioRef.current;
     if (vid.paused) {
       if (vid.currentTime < trimStart || vid.currentTime >= trimEnd - 0.05) {
         vid.currentTime = trimStart;
       }
-      await vid.play();
-      if (va && voiceoverEnabled && voiceoverUrl) {
-        va.currentTime = Math.max(0, vid.currentTime - trimStart);
-        void va.play().catch(() => {});
-      }
-      setIsPlaying(true);
+      await playPreview(vid);
     } else {
       vid.pause();
-      if (va && !va.paused) va.pause();
+      voiceAudioRef.current?.pause();
       setIsPlaying(false);
     }
   };
@@ -520,11 +555,7 @@ function StudioApp() {
     if (loopClip && !videoExportingRef.current) {
       vid.currentTime = trimStart;
       setCurrentTime(trimStart);
-      if (va && voiceoverEnabled && voiceoverUrl) {
-        va.currentTime = 0;
-        void va.play().catch(() => {});
-      }
-      void vid.play().then(() => setIsPlaying(true));
+      void playPreview(vid);
     } else {
       if (va && !va.paused) va.pause();
       setIsPlaying(false);
@@ -595,11 +626,8 @@ function StudioApp() {
     const va = voiceAudioRef.current;
     if (va && voiceoverEnabled && voiceoverUrl) {
       va.currentTime = Math.max(0, time - trimStart);
-      if (autoPlay) void va.play().catch(() => {});
     }
-    if (autoPlay) {
-      void vid.play().then(() => setIsPlaying(true));
-    }
+    if (autoPlay) void playPreview(vid);
   };
 
   const handleSaveProject = async () => {
@@ -764,18 +792,18 @@ function StudioApp() {
 
   return (
     <Theme theme={neutralTheme} mode="dark">
-      <div data-lg-theme="dark" className="caption-app text-foreground">
-        <TopNav
+      <div data-lg-theme="dark" data-app-view={activeView} className="caption-app text-foreground">
+        {activeView !== 'studio' && <TopNav
           activeView={activeView}
           onNavigate={navigate}
           user={user}
           authLoading={authLoading}
           savingProject={savingProject}
           onPrimaryAction={() => void handleSaveProject()}
-        />
+        />}
 
         {authError && (
-          <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 pt-4">
+          <div className="workspace-auth-alert max-w-7xl mx-auto w-full px-4 sm:px-6 pt-4">
             <Alert variant="destructive">
               <AlertCircle className="w-4 h-4" aria-hidden="true" />
               <AlertDescription className="flex items-center justify-between gap-3 text-xs">
@@ -810,8 +838,9 @@ function StudioApp() {
                 <div className="workspace-project-name">
                   <button type="button" aria-label="Back to Gallery" title="Back to Gallery"
                     disabled={videoExporting} onClick={() => navigate('gallery')} className="editor-gallery-back">
-                    <ArrowLeft size={18} aria-hidden="true" />
+                    <ArrowLeft size={17} aria-hidden="true" />
                   </button>
+                  <span className="editor-brand-mark" aria-hidden="true"><Captions size={19} /></span>
                   <div className="editor-project-title">
                     <h1 className="sr-only">Caption Studio</h1>
                     <Label htmlFor="project-title-input" className="sr-only">Project title</Label>
@@ -829,7 +858,7 @@ function StudioApp() {
                   </div>
                 </div>
                 <nav className="workspace-workflow" aria-label="Editing workflow">
-                  {WORKFLOW_TABS.map(({ id, label, Icon }) => (
+                  {WORKFLOW_TABS.filter(({ id }) => id !== 'export').map(({ id, label, Icon }) => (
                     <button
                       key={id}
                       id={`inspector-tab-${id}`}
@@ -845,65 +874,68 @@ function StudioApp() {
                     </button>
                   ))}
                 </nav>
-                <details className="workspace-tools-menu" inert={videoExporting} onKeyDown={(event) => {
-                  if (event.key !== 'Escape' || !event.currentTarget.open) return;
-                  event.currentTarget.open = false;
-                  event.currentTarget.querySelector('summary')?.focus();
-                }}>
-                  <summary>
-                    <SlidersHorizontal size={15} aria-hidden="true" />
-                    <span>Tools</span>
-                    <ChevronDown size={13} aria-hidden="true" />
-                  </summary>
-                  <nav aria-label="Additional tools">
-                    {ADVANCED_TABS.map(({ id, label, Icon }) => (
-                      <button key={id} type="button" className="workspace-tool"
-                        disabled={videoExporting}
-                        aria-current={id === inspectorTab && (!isCompact || mobilePane === 'edit') ? 'true' : undefined}
-                        aria-controls={`inspector-panel-${id}`}
-                        onClick={(event) => {
-                          const menu = event.currentTarget.closest('details');
-                          if (menu) {
-                            menu.open = false;
-                            menu.querySelector('summary')?.focus();
-                          }
-                          handleInspectorTabChange(id);
-                        }}>
-                        <Icon size={16} aria-hidden="true" />
-                        {label}
+                <div className="workspace-project-actions">
+                  <details className="workspace-tools-menu" inert={videoExporting} onKeyDown={(event) => {
+                    if (event.key !== 'Escape' || !event.currentTarget.open) return;
+                    event.currentTarget.open = false;
+                    event.currentTarget.querySelector('summary')?.focus();
+                  }}>
+                    <summary>
+                      <SlidersHorizontal size={15} aria-hidden="true" />
+                      <span>Tools</span>
+                      <ChevronDown size={13} aria-hidden="true" />
+                    </summary>
+                    <nav aria-label="Additional tools">
+                      {ADVANCED_TABS.map(({ id, label, Icon }) => (
+                        <button key={id} type="button" className="workspace-tool"
+                          disabled={videoExporting}
+                          aria-current={id === inspectorTab && (!isCompact || mobilePane === 'edit') ? 'true' : undefined}
+                          aria-controls={`inspector-panel-${id}`}
+                          onClick={(event) => {
+                            const menu = event.currentTarget.closest('details');
+                            if (menu) {
+                              menu.open = false;
+                              menu.querySelector('summary')?.focus();
+                            }
+                            handleInspectorTabChange(id);
+                          }}>
+                          <Icon size={16} aria-hidden="true" />
+                          {label}
+                        </button>
+                      ))}
+                      <div className="workspace-menu-divider" />
+                      <button type="button" className="workspace-tool"
+                        onClick={() => navigate('projects')}>
+                        <FolderOpen size={16} aria-hidden="true" /> Projects
                       </button>
-                    ))}
-                  </nav>
-                </details>
+                      <button type="button" className="workspace-tool"
+                        onClick={() => navigate('guide')}>
+                        <CircleHelp size={16} aria-hidden="true" /> Help
+                      </button>
+                      {isCompact && <button type="button" className="workspace-tool" disabled={authLoading || savingProject}
+                        onClick={(event) => {
+                          event.currentTarget.closest('details')?.removeAttribute('open');
+                          void handleSaveProject();
+                        }}>
+                        {user ? <CloudUpload size={16} aria-hidden="true" /> : <LogIn size={16} aria-hidden="true" />}
+                        {user ? 'Save project' : 'Sign in with Google'}
+                      </button>}
+                    </nav>
+                  </details>
+                  <button type="button" className="workspace-account" disabled={authLoading || savingProject || videoExporting}
+                    onClick={() => void handleSaveProject()} title={user ? 'Save project' : 'Sign in with Google'}>
+                    {user ? <CloudUpload size={16} aria-hidden="true" /> : <LogIn size={16} aria-hidden="true" />}
+                    {savingProject ? 'Saving…' : user ? 'Save project' : 'Sign in'}
+                  </button>
+                  <button type="button" id="inspector-tab-export" className="workspace-export-action" disabled={videoExporting}
+                    aria-current={inspectorTab === 'export' ? 'true' : undefined} aria-controls="inspector-panel-export"
+                    onClick={() => handleInspectorTabChange('export')}>
+                    <Download size={16} aria-hidden="true" /> Export
+                  </button>
+                </div>
               </div>
 
-              <div className="workspace-grid">
-                <nav className="editor-mobile-dock glassy-chrome" aria-label="Mobile workspace">
-                  {([
-                    { id: 'preview', label: 'Preview', Icon: Film },
-                    ...WORKFLOW_TABS,
-                  ] as const).map(({ id, label, Icon }) => {
-                    const active = id === 'preview'
-                      ? mobilePane === 'preview'
-                      : mobilePane === 'edit' && inspectorTab === id;
-                    return (
-                      <button
-                        key={id} type="button" disabled={videoExporting}
-                        aria-current={active ? 'true' : undefined}
-                        aria-controls={id === 'preview' ? 'studio-video-preview' : `inspector-panel-${id}`}
-                        className="workspace-tool"
-                        onClick={() => {
-                          if (id === 'preview') openMobilePreview();
-                          else handleInspectorTabChange(id);
-                        }}
-                      >
-                        <Icon size={18} aria-hidden="true" />
-                        {label}
-                      </button>
-                    );
-                  })}
-                </nav>
-
+              <div ref={workspaceGridRef} className="workspace-grid" style={{ '--studio-inspector-width': `${inspectorWidth}px` } as CSSProperties}>
                 <div id="studio-video-preview" className="workspace-player">
                   <div className="workspace-preview" data-has-clip={Boolean(videoUrl)} inert={videoExporting}>
                     <VideoStage
@@ -975,31 +1007,51 @@ function StudioApp() {
                       className="hidden"
                     />
                   </div>
-
-                  {(videoUrl || captions.length > 0) && (
-                    <div className="editor-timeline">
-                      <StudioTimelineBar
-                        videoLoaded={Boolean(videoUrl)}
-                        duration={duration}
-                        currentTime={currentTime}
-                        trimStart={trimStart}
-                        trimEnd={trimEnd}
-                        isPlaying={isPlaying}
-                        loopClip={loopClip}
-                        captions={captions}
-                        playbackLocked={videoExporting}
-                        onTogglePlay={() => void handleTogglePlay()}
-                        onToggleLoop={() => setLoopClip((prev) => !prev)}
-                        onSeekTo={handleSeekTo}
-                        onEditActiveCue={openCaptionEditor}
-                      />
-                    </div>
-                  )}
                 </div>
 
-                <div className="workspace-inspector">
+                <div
+                  className="workspace-divider"
+                  role="separator"
+                  aria-label="Resize editing panel"
+                  aria-orientation="vertical"
+                  aria-controls="studio-inspector"
+                  aria-valuemin={INSPECTOR_MIN_WIDTH}
+                  aria-valuemax={maxInspectorWidth}
+                  aria-valuenow={inspectorWidth}
+                  aria-valuetext={`${inspectorWidth} pixels`}
+                  title="Drag to resize. Double-click to reset."
+                  tabIndex={0}
+                  onPointerDown={(event) => {
+                    if (event.button !== 0 || !event.isPrimary) return;
+                    event.currentTarget.focus();
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    inspectorResize.current = { x: event.clientX, width: inspectorWidth };
+                  }}
+                  onPointerMove={(event) => {
+                    if (!event.currentTarget.hasPointerCapture(event.pointerId) || !inspectorResize.current) return;
+                    setPreferredInspectorWidth(inspectorResize.current.width + inspectorResize.current.x - event.clientX);
+                  }}
+                  onLostPointerCapture={() => { inspectorResize.current = null; }}
+                  onDoubleClick={() => setPreferredInspectorWidth(undefined)}
+                  onKeyDown={(event) => {
+                    const widths: Record<string, number | undefined> = {
+                      ArrowLeft: inspectorWidth + 16,
+                      ArrowRight: inspectorWidth - 16,
+                      Home: INSPECTOR_MIN_WIDTH,
+                      End: maxInspectorWidth,
+                      Enter: undefined,
+                    };
+                    if (!Object.hasOwn(widths, event.key)) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setPreferredInspectorWidth(widths[event.key]);
+                  }}
+                />
+
+                <div className="workspace-inspector" id="studio-inspector">
                   <header className="workspace-inspector-heading">
                     <h2 id="workspace-inspector-title">{INSPECTOR_TABS.find(({ id }) => id === inspectorTab)?.label}</h2>
+                    {inspectorTab === 'captions' && captions.length > 0 && <span className="workspace-cue-count">{captions.length} {captions.length === 1 ? 'cue' : 'cues'}</span>}
                   </header>
 
                   <InspectorPanel tab="captions" activeTab={inspectorTab}>
@@ -1130,7 +1182,49 @@ function StudioApp() {
                   </InspectorPanel>
                 </div>
 
+                <div className="editor-timeline" data-empty={!videoUrl && captions.length === 0}>
+                  <StudioTimelineBar
+                    videoLoaded={Boolean(videoUrl)}
+                    duration={duration}
+                    currentTime={currentTime}
+                    trimStart={trimStart}
+                    trimEnd={trimEnd}
+                    isPlaying={isPlaying}
+                    loopClip={loopClip}
+                    captions={captions}
+                    playbackLocked={videoExporting}
+                    onTogglePlay={() => void handleTogglePlay()}
+                    onToggleLoop={() => setLoopClip((prev) => !prev)}
+                    onSeekTo={handleSeekTo}
+                    onEditActiveCue={openCaptionEditor}
+                  />
+                </div>
               </div>
+              <nav className="editor-mobile-dock glassy-chrome" aria-label="Mobile workspace">
+                {([
+                  { id: 'preview', label: 'Preview', Icon: Film },
+                  ...WORKFLOW_TABS,
+                ] as const).map(({ id, label, Icon }) => {
+                  const active = id === 'preview'
+                    ? mobilePane === 'preview'
+                    : mobilePane === 'edit' && inspectorTab === id;
+                  return (
+                    <button
+                      key={id} type="button" disabled={videoExporting}
+                      aria-current={active ? 'true' : undefined}
+                      aria-controls={id === 'preview' ? 'studio-video-preview' : `inspector-panel-${id}`}
+                      className="workspace-tool"
+                      onClick={() => {
+                        if (id === 'preview') openMobilePreview();
+                        else handleInspectorTabChange(id);
+                      }}
+                    >
+                      <Icon size={18} aria-hidden="true" />
+                      {label}
+                    </button>
+                  );
+                })}
+              </nav>
             </div>
           )}
 
