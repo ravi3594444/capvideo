@@ -9,7 +9,7 @@
   padding: 15px;
   border: 1px solid color-mix(in srgb, var(--studio-accent, #c6c2ff) 20%, var(--studio-line, #303040));
   border-radius: 13px;
-  background: linear-gradient(145deg, #a99fff19, transparent 66%), var(--studio-panel, #141620);
+  background: var(--studio-panel, #0d0d0d);
 }
 
 .studio-export-head {
@@ -25,7 +25,7 @@
   flex: none;
   place-items: center;
   border-radius: 10px;
-  background: #b1a5ff24;
+  background: #ffffff18;
   color: var(--studio-accent, #c6c2ff);
 }
 
@@ -65,14 +65,14 @@
   padding: 3px 8px;
   border: 1px solid var(--studio-line, #303040);
   border-radius: 5px;
-  background: #08081644;
+  background: var(--studio-well, #000);
 }
 
 .studio-export-primary[data-slot="button"] {
   min-width: 0;
   min-height: 40px;
   background: var(--studio-accent, #c6c2ff);
-  color: #1d1645;
+  color: var(--primary-foreground, #151515);
   font-weight: 730;
   cursor: pointer;
 }

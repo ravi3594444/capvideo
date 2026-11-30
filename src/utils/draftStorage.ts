@@ -7,6 +7,7 @@ import {
   DEFAULT_STYLE_CONFIG,
   ENTRANCE_EFFECT_OPTIONS,
   REVEAL_MODE_OPTIONS,
+  TEXT_HEIGHT,
   type AspectRatio,
   type CaptionBlendMode,
   type CaptionCue,
@@ -21,6 +22,7 @@ import {
 } from './captions';
 
 const RECENT_DRAFTS_KEY = 'caption-lite:recent-drafts:v1';
+const LEGACY_DRAFT_ID = 'legacy-studio-draft';
 
 export const DRAFT_STORAGE_KEY = 'caption-lite:studio-draft:v1';
 
@@ -44,6 +46,18 @@ const VALID_EFFECTS = new Set<EntranceEffect>(ENTRANCE_EFFECT_OPTIONS.map((e) =>
 const VALID_WORDS_PER_PAGE = new Set<WordsPerPage>(['auto', '2', '3', '4']);
 const VALID_PAGE_LAYOUTS = new Set<PageLayoutMode>(['replace', 'stack']);
 const VALID_BLEND_MODES = new Set<CaptionBlendMode>(['normal', 'difference']);
+const DEFAULT_STYLE_KEYS = Object.keys(DEFAULT_STYLE_CONFIG) as (keyof StyleConfig)[];
+
+export function hasStudioDraftContent(draft: StudioDraft): boolean {
+  return draft.captions.length > 0
+    || draft.projectTitle !== 'Untitled Reel'
+    || draft.aspect !== 'r916'
+    || draft.language !== 'en-US'
+    || draft.loopClip
+    || clampTextHeight(draft.styleConfig.textHeight) !== TEXT_HEIGHT.normal
+    || clampVerticalPosition(draft.styleConfig.verticalPosition) !== undefined
+    || DEFAULT_STYLE_KEYS.some(key => draft.styleConfig[key] !== DEFAULT_STYLE_CONFIG[key]);
+}
 
 export function serializeStudioDraft(draft: StudioDraft): string {
   return JSON.stringify(draft);
@@ -170,7 +184,8 @@ export function parseStudioDraft(raw: string | null): StudioDraft | null {
 export function loadLocalDraft(): StudioDraft | null {
   if (typeof window === 'undefined') return null;
   try {
-    return parseStudioDraft(window.localStorage.getItem(DRAFT_STORAGE_KEY));
+    const draft = parseStudioDraft(window.localStorage.getItem(DRAFT_STORAGE_KEY));
+    return draft && { ...draft, id: draft.id ?? LEGACY_DRAFT_ID };
   } catch {
     return null;
   }
@@ -179,7 +194,17 @@ export function loadLocalDraft(): StudioDraft | null {
 export function saveLocalDraft(draft: StudioDraft): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(DRAFT_STORAGE_KEY, serializeStudioDraft(draft));
+    const storage = window.localStorage;
+    const id = draft.id ?? LEGACY_DRAFT_ID;
+    const latest = loadLocalDraft();
+    if (latest?.id !== id) {
+      const archived = readArchivedDrafts();
+      if (!hasStudioDraftContent(draft) && !archived.some(item => item.id === id)) return;
+      if (latest) {
+        storage.setItem(RECENT_DRAFTS_KEY, JSON.stringify(mergeDrafts(latest, archived)));
+      }
+    }
+    storage.setItem(DRAFT_STORAGE_KEY, serializeStudioDraft({ ...draft, id }));
   } catch {
     // ignore storage quota restrictions
   }
@@ -194,8 +219,7 @@ export function clearLocalDraft(): void {
   }
 }
 
-export function loadRecentDrafts(): StudioDraft[] {
-  if (typeof window === 'undefined') return [];
+function readArchivedDrafts(): StudioDraft[] {
   try {
     const records: unknown = JSON.parse(window.localStorage.getItem(RECENT_DRAFTS_KEY) || '[]');
     if (!Array.isArray(records)) return [];
@@ -207,10 +231,17 @@ export function loadRecentDrafts(): StudioDraft[] {
   }
 }
 
-export function saveRecentDrafts(drafts: StudioDraft[]): void {
-  try {
-    window.localStorage.setItem(RECENT_DRAFTS_KEY, JSON.stringify(drafts));
-  } catch {
-    // The current draft can still be saved under its existing key.
+function mergeDrafts(latest: StudioDraft | null, archived: StudioDraft[]): StudioDraft[] {
+  const byId = new Map<string, StudioDraft>();
+  for (const draft of latest ? [...archived, latest] : archived) {
+    if (!draft.id) continue;
+    const previous = byId.get(draft.id);
+    if (!previous || draft.updatedAt >= previous.updatedAt) byId.set(draft.id, draft);
   }
+  return [...byId.values()].sort((first, second) => second.updatedAt - first.updatedAt);
+}
+
+export function loadRecentDrafts(): StudioDraft[] {
+  if (typeof window === 'undefined') return [];
+  return mergeDrafts(loadLocalDraft(), readArchivedDrafts()).filter(hasStudioDraftContent);
 }
