@@ -232,7 +232,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   height: 100dvh;
   min-height: 0;
   overflow: hidden;
-  background: #11141b;
+  background: #000;
 }
 
 .caption-app[data-app-view="studio"] > main {
@@ -245,18 +245,19 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
 
 .workspace-studio {
   --studio-accent: #aebdff;
-  --studio-panel: #191d26;
-  --studio-well: #11151d;
-  --studio-line: #2d3544;
-  --studio-muted: #a4afc1;
+  --studio-panel: #101014;
+  --studio-well: #070709;
+  --studio-line: #2b2932;
+  --studio-muted: #aeb0bd;
+  --studio-chrome: linear-gradient(180deg, #151319, #0b0b0e);
   --border: var(--studio-line);
   --muted-foreground: var(--studio-muted);
   --primary: var(--studio-accent);
   --primary-foreground: #111832;
   --background: var(--studio-well);
-  --muted: #242b37;
-  --secondary: #242b37;
-  --accent: #293145;
+  --muted: #201e26;
+  --secondary: #201e26;
+  --accent: #28243a;
   --card: var(--studio-panel);
   --ring: var(--studio-accent);
   display: flex;
@@ -278,7 +279,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   min-height: 60px;
   padding: 7px 16px;
   border-bottom: 1px solid var(--studio-line);
-  background: #191d26;
+  background: var(--studio-chrome);
 }
 
 .workspace-project-name,
@@ -376,7 +377,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   padding: 3px;
   border: 1px solid var(--studio-line);
   border-radius: 9px;
-  background: #12161e;
+  background: var(--studio-well);
 }
 
 .workspace-tool {
@@ -420,7 +421,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   border: 1px solid var(--studio-line);
   border-radius: 8px;
   box-shadow: 0 12px 36px #0007;
-  background: #1c2230;
+  background: #17151e;
 }
 .workspace-tools-menu .workspace-tool { justify-content: start; }
 .workspace-menu-divider { margin: 4px; border-top: 1px solid var(--studio-line); }
@@ -442,15 +443,15 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   grid-area: player;
   min-width: 0;
   min-height: 0;
-  background: #10141b;
+  background: #000;
 }
 .workspace-divider {
   position: relative;
   display: grid;
   grid-area: divider;
   place-items: center;
-  border-inline: 1px solid #202837;
-  background: #151a22;
+  border-inline: 1px solid var(--studio-line);
+  background: #0b0b0e;
   cursor: col-resize;
   touch-action: none;
 }
@@ -462,7 +463,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   content: '';
 }
 .workspace-divider:hover,
-.workspace-divider:focus-visible { outline: none; background: #28334a; }
+.workspace-divider:focus-visible { outline: none; background: #292439; }
 .workspace-divider:hover::after,
 .workspace-divider:focus-visible::after { background: var(--studio-accent); }
 
@@ -473,7 +474,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--studio-panel);
+  background: linear-gradient(155deg, var(--studio-panel), var(--studio-well) 70%);
 }
 .workspace-inspector-heading {
   display: flex;
@@ -513,7 +514,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   flex: none;
   min-height: 43px;
   border-bottom: 1px solid var(--studio-line);
-  background: #1a1f28;
+  background: var(--studio-chrome);
 }
 .editor-preview-heading {
   display: flex;
@@ -575,9 +576,10 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   padding: var(--studio-stage-padding);
   overflow: hidden;
   container-type: size;
-  background-color: #10141b;
-  background-image: radial-gradient(ellipse at 50% 45%, #2530406b, transparent 68%), radial-gradient(#50627a37 .7px, transparent .8px);
-  background-size: auto, 18px 18px;
+  background-color: #000;
+  background-image:
+    radial-gradient(ellipse at 38% 6%, #35234d 0%, #140d21 36%, transparent 68%),
+    radial-gradient(ellipse at 93% 96%, #142039, transparent 57%);
 }
 
 .workspace-media:not(.workspace-media-empty) {
@@ -589,10 +591,10 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   flex: none;
   aspect-ratio: var(--studio-frame-ratio);
   container-type: size;
-  border: 1px solid #51607b;
+  border: 1px solid #494355;
   border-radius: 5px;
-  background: #080b10;
-  box-shadow: 0 12px 45px #05060ca6, 0 0 0 4px #0c0f175c;
+  background: #000;
+  box-shadow: 0 12px 45px #000a, 0 0 0 4px #0005;
 }
 .workspace-media[data-aspect="r11"] { --studio-frame-ratio: 1; }
 .workspace-media[data-aspect="r169"] { --studio-frame-ratio: 1.777778; }
@@ -603,9 +605,9 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   min-height: 0;
   max-height: 100%;
   overflow: auto;
-  border: 1px dashed #6073998a;
+  border: 1px dashed #9b8ab777;
   border-radius: 9px;
-  background: #171e2ae8;
+  background: linear-gradient(145deg, #21192cee, #100f15ee 64%);
 }
 .editor-dropzone {
   display: grid;
@@ -672,9 +674,9 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   padding: 14px;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid #394459;
+  border: 1px solid #393340;
   border-radius: 9px;
-  background: #1b222e;
+  background: #17151e;
   color: #eef1f8;
   box-shadow: 0 14px 42px #05080c8c;
 }
@@ -691,7 +693,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   overflow: hidden;
   container: timeline / inline-size;
   border-top: 1px solid var(--studio-line);
-  background: #171c25;
+  background: var(--studio-panel);
 }
 .editor-timeline .workspace-timeline { border: 0; border-radius: 0; background: transparent; }
 .editor-mobile-dock,
@@ -732,7 +734,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
     border: 0;
     border-top: 1px solid var(--studio-line);
     border-radius: 0;
-    background: #1a202b;
+    background: var(--studio-chrome);
     box-shadow: none;
   }
   .editor-mobile-dock .workspace-tool { min-height: 45px; flex-direction: column; gap: 3px; padding: 2px; font-size: 10px; }
@@ -757,7 +759,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
     min-height: 37px;
     padding: 2px 8px;
     border-block: 1px solid var(--studio-line);
-    background: #181e29;
+    background: var(--studio-chrome);
   }
   .editor-mini-transport button { min-width: 32px; min-height: 32px; }
 }

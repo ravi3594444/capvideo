@@ -3,6 +3,7 @@ import { encodeWav16kMono } from './captions';
 export type NoiseCleanStrength = 'clean' | 'strong';
 
 export interface AudioGraphHandle {
+  sourceElement: HTMLVideoElement;
   context: AudioContext;
   destinationStream: MediaStream;
   setImproveEnabled: (enabled: boolean, strength?: NoiseCleanStrength) => void;
@@ -17,9 +18,9 @@ export function createAudioCleanGraph(videoEl: HTMLVideoElement): AudioGraphHand
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) return null;
 
+  let context: AudioContext | undefined;
   try {
-    const ctx = new AudioCtx();
-    const src = ctx.createMediaElementSource(videoEl);
+    const ctx = context = new AudioCtx();
 
     // Stage 1: Rumble / AC / wind high-pass filter
     const hp = ctx.createBiquadFilter();
@@ -66,7 +67,12 @@ export function createAudioCleanGraph(videoEl: HTMLVideoElement): AudioGraphHand
     analyser.fftSize = 512;
 
     const dest = ctx.createMediaStreamDestination();
+    const dry = ctx.createGain();
+    const wet = ctx.createGain();
+    wet.gain.value = 0;
 
+    const src = ctx.createMediaElementSource(videoEl);
+    src.connect(dry);
     src.connect(hp);
     hp.connect(mudCut);
     mudCut.connect(presence);
@@ -74,9 +80,11 @@ export function createAudioCleanGraph(videoEl: HTMLVideoElement): AudioGraphHand
     lp.connect(gate);
     gate.connect(comp);
     comp.connect(makeup);
-    makeup.connect(analyser);
+    makeup.connect(wet);
+    dry.connect(analyser);
+    wet.connect(analyser);
     analyser.connect(ctx.destination);
-    makeup.connect(dest);
+    analyser.connect(dest);
 
     const buf = new Uint8Array(analyser.fftSize);
     let enabled = false;
@@ -87,6 +95,8 @@ export function createAudioCleanGraph(videoEl: HTMLVideoElement): AudioGraphHand
       enabled = next;
       currentStrength = strength;
       const t = ctx.currentTime;
+      dry.gain.setTargetAtTime(next ? 0 : 1, t, 0.01);
+      wet.gain.setTargetAtTime(next ? 1 : 0, t, 0.01);
       if (next) {
         const strong = strength === 'strong';
         hp.frequency.setTargetAtTime(strong ? 150 : 105, t, 0.04);
@@ -137,7 +147,7 @@ export function createAudioCleanGraph(videoEl: HTMLVideoElement): AudioGraphHand
     };
 
     const resumeIfNeeded = async () => {
-      if (ctx.state === 'suspended') {
+      if (ctx.state !== 'running' && ctx.state !== 'closed') {
         await ctx.resume();
       }
     };
@@ -152,14 +162,18 @@ export function createAudioCleanGraph(videoEl: HTMLVideoElement): AudioGraphHand
         gate.disconnect();
         comp.disconnect();
         makeup.disconnect();
+        dry.disconnect();
+        wet.disconnect();
         analyser.disconnect();
-        void ctx.close();
+        dest.stream.getTracks().forEach(track => track.stop());
+        void ctx.close().catch(() => {});
       } catch {
         // ignore close errors
       }
     };
 
     return {
+      sourceElement: videoEl,
       context: ctx,
       destinationStream: dest.stream,
       setImproveEnabled,
@@ -168,6 +182,7 @@ export function createAudioCleanGraph(videoEl: HTMLVideoElement): AudioGraphHand
       dispose,
     };
   } catch {
+    if (context && context.state !== 'closed') void context.close().catch(() => {});
     return null;
   }
 }

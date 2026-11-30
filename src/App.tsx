@@ -571,22 +571,28 @@ function StudioApp() {
     }
   };
 
+  const getPreviewAudioGraph = (video: HTMLVideoElement) => {
+    const graph = audioGraphRef.current;
+    if (graph?.sourceElement === video) return graph;
+    graph?.dispose();
+    audioGraphRef.current = createAudioCleanGraph(video);
+    return audioGraphRef.current;
+  };
+
   const handleToggleImproveAudio = async () => {
     const vid = videoRef.current;
     if (!vid || !videoUrl) {
       setAudioStatus('Load a video first, then turn on background noise removal.');
       return;
     }
-    if (!audioGraphRef.current) {
-      audioGraphRef.current = createAudioCleanGraph(vid);
-    }
-    if (!audioGraphRef.current) {
+    const graph = getPreviewAudioGraph(vid);
+    if (!graph) {
       setAudioStatus('Web Audio API is unavailable in this browser. Original audio will be used.');
       return;
     }
     const next = !improveAudio;
-    await audioGraphRef.current.resumeIfNeeded();
-    audioGraphRef.current.setImproveEnabled(next, noiseStrength);
+    await graph.resumeIfNeeded();
+    graph.setImproveEnabled(next, noiseStrength);
     setImproveAudio(next);
     setAudioStatus(
       next
@@ -1166,7 +1172,7 @@ function StudioApp() {
                       trimEnd={trimEnd}
                       improveAudio={improveAudio}
                       noiseStrength={noiseStrength}
-                      audioGraph={audioGraphRef.current}
+                      getAudioGraph={getPreviewAudioGraph}
                       voiceoverBlob={voiceoverBlob}
                       voiceoverEnabled={voiceoverEnabled}
                       replaceOriginalAudio={replaceOriginalAudio}

@@ -326,6 +326,27 @@ test('featured preset settings use existing saved styles and create distinct cap
   assert.equal(signalPill.backgroundColor, '#ffdc75');
   assert.equal(signalPill.borderRadiusEm, 0.5);
   assert.equal(getWordVisualSpec({ ...config('pack-heavy-outline'), ...beat }).shadowMode, 'heavy-outline');
+
+  const fieldNotes = config('pack-field-notes');
+  assert.equal(getCaptionContainerSpec(fieldNotes.style, fieldNotes.effect, fieldNotes.accentColor).backdropColor, '#4a261be6');
+  const typing = getWordVisualSpec({ ...fieldNotes, ...beat, cueElapsedSec: 0.04 });
+  assert.match(typing.fontCss, /JetBrains Mono/);
+  assert.equal(typing.displayText, 's');
+
+  const candyWave = config('pack-candy-wave');
+  const currentCandyWord = getWordVisualSpec({ ...candyWave, ...beat });
+  const nextCandyWord = getWordVisualSpec({ ...candyWave, ...beat, wordIndex: 2 });
+  assert.notEqual(currentCandyWord.color, nextCandyWord.color);
+  assert.equal(currentCandyWord.backgroundColor, '#111111');
+  assert.equal(nextCandyWord.backgroundColor, null);
+
+  const typeRemix = config('pack-type-remix');
+  const monoBeat = getWordVisualSpec({ ...typeRemix, ...beat });
+  const serifBeat = getWordVisualSpec({ ...typeRemix, ...beat, wordIndex: 2, activeWordIndex: 2 });
+  assert.equal(monoBeat.displayText, 'SPOKEN');
+  assert.match(monoBeat.fontCss, /JetBrains Mono/);
+  assert.equal(serifBeat.fontStyle, 'italic');
+  assert.match(serifBeat.fontCss, /Playfair Display/);
 });
 
 test('getWordVisualSpec supports zero-background minimal, cinema bar, and spoken-moment font switching', () => {

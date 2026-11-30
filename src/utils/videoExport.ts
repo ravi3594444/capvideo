@@ -81,6 +81,9 @@ export async function exportBurnedInWebM(
   if (!mimeType) {
     throw new Error('This browser cannot export WebM video. You can still download subtitles below.');
   }
+  const wasConnected = video.isConnected;
+  const sourceUrl = video.src;
+  const playbackInterrupted = () => video.error || (wasConnected && !video.isConnected) || video.src !== sourceUrl;
 
   const [width, height] = VIDEO_EXPORT_DIMENSIONS[aspect];
   const canvas = document.createElement('canvas');
@@ -88,7 +91,12 @@ export async function exportBurnedInWebM(
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Could not initialize export canvas.');
+  if (audioGraph) {
+    await audioGraph.resumeIfNeeded();
+    audioGraph.setImproveEnabled(improveAudio, noiseStrength);
+  }
   await document.fonts.ready;
+  if (playbackInterrupted()) throw new Error('Video export stopped because the clip was closed or changed.');
 
   let foreground: { mask: ReturnType<typeof import('./subjectMask').createSubjectMask>; ctx: CanvasRenderingContext2D } | undefined;
   if (styleConfig.style === 'st-behind-subject') {
@@ -123,102 +131,96 @@ export async function exportBurnedInWebM(
     }
   }
 
-  const streams: MediaStream[] = [canvas.captureStream(30)];
+  const canvasStream = canvas.captureStream(30);
+  let elementStream: MediaStream | undefined;
+  let voiceStream: MediaStream | undefined;
+  let voiceContext: AudioContext | undefined;
+  let voiceSource: AudioBufferSourceNode | undefined;
+  let originalMixSource: MediaStreamAudioSourceNode | undefined;
+  let ownsVoiceContext = false;
+  const usedAiVoice = Boolean(voiceoverEnabled && voiceoverBlob);
   let usedCleanAudio = false;
-  let usedAiVoice = false;
-  let voiceCtx: AudioContext | null = null;
-  let voiceSource: AudioBufferSourceNode | null = null;
-  let voiceBuffer: AudioBuffer | null = null;
 
-  // Prepare AI Voiceover buffer if enabled
-  if (voiceoverEnabled && voiceoverBlob) {
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        voiceCtx = new AudioCtx();
-        const ab = await voiceoverBlob.arrayBuffer();
-        voiceBuffer = await voiceCtx.decodeAudioData(ab);
-        usedAiVoice = true;
-      }
-    } catch {
-      voiceBuffer = null;
-      usedAiVoice = false;
+  const releaseRecordingSources = () => {
+    for (const stream of [canvasStream, elementStream, voiceStream]) {
+      stream?.getTracks().forEach(track => track.stop());
     }
-  }
-
-  if (improveAudio && audioGraph && !(usedAiVoice && replaceOriginalAudio)) {
-    await audioGraph.resumeIfNeeded();
-    audioGraph.setImproveEnabled(true, noiseStrength);
-    const cleanTracks = audioGraph.destinationStream.getAudioTracks();
-    if (cleanTracks.length) {
-      usedCleanAudio = true;
-      if (!usedAiVoice) {
-        streams.push(new MediaStream(cleanTracks));
-      }
-    }
-  }
-
-  // Mix AI voiceover (+ optional video audio) cleanly into one single WebM audio track
-  if (usedAiVoice && voiceCtx && voiceBuffer) {
-    const mixDest = voiceCtx.createMediaStreamDestination();
-    voiceSource = voiceCtx.createBufferSource();
-    voiceSource.buffer = voiceBuffer;
-    const voiceGain = voiceCtx.createGain();
-    voiceGain.gain.value = 1;
-    voiceSource.connect(voiceGain);
-    voiceGain.connect(mixDest);
-
-    if (!replaceOriginalAudio) {
+    originalMixSource?.disconnect();
+    if (voiceSource) {
       try {
-        const capVid = video as HTMLVideoElement & {
+        voiceSource.stop();
+      } catch {
+        // The source may not have started if setup or playback failed.
+      }
+      voiceSource.disconnect();
+    }
+    if (ownsVoiceContext && voiceContext?.state !== 'closed') {
+      void voiceContext?.close().catch(() => {});
+    }
+  };
+
+  let recorder: MediaRecorder;
+  try {
+    let originalAudioTrack: MediaStreamTrack | undefined;
+    if (!usedAiVoice || !replaceOriginalAudio) {
+      // The graph gives us an audio track before playback, including on browsers
+      // where capturing a media element returns no audio or is unavailable.
+      originalAudioTrack = audioGraph?.destinationStream.getAudioTracks().find(track => track.readyState === 'live');
+      usedCleanAudio = Boolean(originalAudioTrack && improveAudio);
+      if (!originalAudioTrack) {
+        const element = video as HTMLVideoElement & {
           captureStream?: () => MediaStream;
           mozCaptureStream?: () => MediaStream;
         };
-        const vidStream = usedCleanAudio && audioGraph
-          ? audioGraph.destinationStream
-          : capVid.captureStream
-            ? capVid.captureStream()
-            : capVid.mozCaptureStream
-              ? capVid.mozCaptureStream()
-              : null;
-        if (vidStream && vidStream.getAudioTracks().length) {
-          const origSrc = voiceCtx.createMediaStreamSource(new MediaStream(vidStream.getAudioTracks()));
-          const origGain = voiceCtx.createGain();
-          origGain.gain.value = 0.25;
-          origSrc.connect(origGain);
-          origGain.connect(mixDest);
+        elementStream = element.captureStream?.() ?? element.mozCaptureStream?.();
+        originalAudioTrack = elementStream?.getAudioTracks().find(track => track.readyState === 'live');
+        if (!elementStream && !audioGraph) {
+          throw new Error('This browser cannot capture the clip’s audio for video export.');
         }
+      }
+    }
+
+    let audioTrack = originalAudioTrack;
+    if (usedAiVoice && voiceoverBlob) {
+      const AudioCtx = window.AudioContext
+        || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      voiceContext = audioGraph?.context;
+      if (!voiceContext && AudioCtx) {
+        voiceContext = new AudioCtx();
+        ownsVoiceContext = true;
+      }
+      if (!voiceContext) throw new Error('This browser cannot mix voiceover audio for video export.');
+
+      let buffer: AudioBuffer;
+      try {
+        buffer = await voiceContext.decodeAudioData(await voiceoverBlob.arrayBuffer());
       } catch {
-        // fallback to AI voice track only
+        throw new Error('Could not read the voiceover audio. Turn off voiceover or generate it again.');
       }
-    }
-    streams.push(mixDest.stream);
-  } else if (!usedCleanAudio) {
-    try {
-      const capVid = video as HTMLVideoElement & {
-        captureStream?: () => MediaStream;
-        mozCaptureStream?: () => MediaStream;
-      };
-      const vs = capVid.captureStream
-        ? capVid.captureStream()
-        : capVid.mozCaptureStream
-          ? capVid.mozCaptureStream()
-          : null;
-      if (vs) {
-        const at = vs.getAudioTracks();
-        if (at.length) streams.push(new MediaStream(at));
+
+      const mix = voiceContext.createMediaStreamDestination();
+      voiceStream = mix.stream;
+      voiceSource = voiceContext.createBufferSource();
+      voiceSource.buffer = buffer;
+      voiceSource.connect(mix);
+      if (originalAudioTrack) {
+        originalMixSource = voiceContext.createMediaStreamSource(new MediaStream([originalAudioTrack]));
+        const originalGain = voiceContext.createGain();
+        originalGain.gain.value = 0.25;
+        originalMixSource.connect(originalGain);
+        originalGain.connect(mix);
       }
-    } catch {
-      // proceed without audio track if browser restricts captureStream
+      [audioTrack] = voiceStream.getAudioTracks();
     }
+
+    const combined = new MediaStream(canvasStream.getVideoTracks());
+    if (audioTrack) combined.addTrack(audioTrack);
+    recorder = new MediaRecorder(combined, { mimeType, videoBitsPerSecond: 2500000 });
+  } catch (error) {
+    releaseRecordingSources();
+    foreground?.mask.clear();
+    throw error;
   }
-
-  const combined = new MediaStream();
-  streams.forEach((s) => s.getTracks().forEach((t) => combined.addTrack(t)));
-
-  const recorder = new MediaRecorder(combined, { mimeType, videoBitsPerSecond: 2500000 });
   const chunks: Blob[] = [];
   recorder.ondataavailable = (e) => {
     if (e.data.size) chunks.push(e.data);
@@ -251,9 +253,6 @@ export async function exportBurnedInWebM(
   let animation = 0;
   let timer: number | undefined;
   let failExport: (error: Error) => void;
-  const wasConnected = video.isConnected;
-  const sourceUrl = video.src;
-  const playbackInterrupted = () => video.error || (wasConnected && !video.isConnected) || video.src !== sourceUrl;
   const drawFrame = () => {
     if (playbackInterrupted()) {
       failExport(new Error('Video export stopped because the clip was closed or changed.'));
@@ -468,16 +467,8 @@ export async function exportBurnedInWebM(
       cancelAnimationFrame(animation);
       window.clearInterval(timer);
       foreground?.mask.clear();
-      streams[0].getVideoTracks().forEach(track => track.stop());
+      releaseRecordingSources();
       video.muted = prevMuted;
-      try {
-        voiceSource?.stop();
-      } catch {
-        // ignore
-      }
-      if (voiceCtx) {
-        void voiceCtx.close().catch(() => {});
-      }
     };
 
     recorder.onstop = () => {
@@ -510,9 +501,13 @@ export async function exportBurnedInWebM(
     video
       .play()
       .then(async () => {
-        if (voiceCtx && voiceSource) {
-          if (voiceCtx.state === 'suspended') await voiceCtx.resume();
-          voiceSource.start(0, 0);
+        if (playbackInterrupted()) {
+          failExport(new Error('Video export stopped because the clip was closed or changed.'));
+          return;
+        }
+        if (voiceContext && voiceSource) {
+          if (voiceContext.state !== 'running') await voiceContext.resume();
+          voiceSource.start();
         }
         recorder.start(250);
         animation = requestAnimationFrame(drawFrame);
