@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button as AstryxButton } from '@astryxdesign/core/Button';
 import { Theme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral';
@@ -55,7 +55,7 @@ import {
   type CaptionHistoryState,
   type StyleConfig,
 } from './utils/captions';
-import { loadLocalDraft, loadRecentDrafts, saveLocalDraft, saveRecentDrafts, type StudioDraft } from './utils/draftStorage';
+import { hasStudioDraftContent, loadRecentDrafts, saveLocalDraft, type StudioDraft } from './utils/draftStorage';
 import { applyDocumentSeo, resolveView } from './utils/seo';
 import {
   createAudioCleanGraph,
@@ -118,12 +118,10 @@ function StudioApp() {
   const { user, loading: authLoading, authError, signInWithGoogle, signOutUser, clearAuthError } =
     useAuth();
 
-  const [initialDraft] = useState(loadLocalDraft);
-
   const [activeView, setActiveView] = useState<AppView>(() => getInitialView());
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('captions');
   const [mobilePane, setMobilePane] = useState<'preview' | 'edit'>('preview');
-  const [activeLocalId, setActiveLocalId] = useState(() => initialDraft?.id || crypto.randomUUID());
+  const [activeLocalId, setActiveLocalId] = useState<string>(() => crypto.randomUUID());
   const [recentDrafts, setRecentDrafts] = useState(loadRecentDrafts);
   const projectSwitchVersion = useRef(0);
   const mediaLoadVersion = useRef(0);
@@ -185,22 +183,16 @@ function StudioApp() {
 
   // Project & local-draft state
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
-  const [projectTitle, setProjectTitle] = useState(
-    () => initialDraft?.projectTitle ?? 'Untitled Reel'
-  );
-  const [aspect, setAspect] = useState<AspectRatio>(() => initialDraft?.aspect ?? 'r916');
-  const [language, setLanguage] = useState(() => initialDraft?.language ?? 'en-US');
-  const [loopClip, setLoopClip] = useState(() => initialDraft?.loopClip ?? false);
-  const [styleConfig, setStyleConfig] = useState<StyleConfig>(
-    () => initialDraft?.styleConfig ?? DEFAULT_STYLE_CONFIG
-  );
+  const [projectTitle, setProjectTitle] = useState('Untitled Reel');
+  const [aspect, setAspect] = useState<AspectRatio>('r916');
+  const [language, setLanguage] = useState('en-US');
+  const [loopClip, setLoopClip] = useState(false);
+  const [styleConfig, setStyleConfig] = useState<StyleConfig>(DEFAULT_STYLE_CONFIG);
   const [previewStyleState, setPreviewStyleState] = useState<{
     config: StyleConfig;
     label: string;
   } | null>(null);
-  const [captionHistory, setCaptionHistory] = useState<CaptionHistoryState>(() =>
-    createCaptionHistory(initialDraft?.captions ?? [])
-  );
+  const [captionHistory, setCaptionHistory] = useState<CaptionHistoryState>(() => createCaptionHistory([]));
 
   const stageStyleConfig = previewStyleState?.config ?? styleConfig;
 
@@ -239,6 +231,19 @@ function StudioApp() {
   const [loadingSample, setLoadingSample] = useState(false);
   const [editingCue, setEditingCue] = useState<CaptionCue | null>(null);
 
+  const draftSnapshot = useMemo<StudioDraft>(() => ({
+    id: activeLocalId,
+    projectTitle,
+    aspect,
+    language,
+    loopClip,
+    styleConfig,
+    captions,
+    updatedAt: Date.now(),
+  }), [activeLocalId, projectTitle, aspect, language, loopClip, styleConfig, captions]);
+  const currentDraft = videoFile || hasStudioDraftContent(draftSnapshot) ? draftSnapshot : null;
+  const draftToResume = !currentDraft ? recentDrafts.find((draft) => draft.id !== activeLocalId) : undefined;
+
   // Web Audio noise removal & AI Voiceover state
   const audioGraphRef = useRef<AudioGraphHandle | null>(null);
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -264,22 +269,16 @@ function StudioApp() {
     applyDocumentSeo(activeView);
   }, [activeView]);
 
-  // Persist local studio draft cleanly (debounced 250ms)
+  // Save changes during editing and flush them on reload or tab close.
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      saveLocalDraft({
-        id: activeLocalId,
-        projectTitle,
-        aspect,
-        language,
-        loopClip,
-        styleConfig,
-        captions,
-        updatedAt: Date.now(),
-      });
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [activeLocalId, projectTitle, aspect, language, loopClip, styleConfig, captions]);
+    const persist = () => saveLocalDraft(draftSnapshot);
+    const timer = window.setTimeout(persist, 250);
+    window.addEventListener('pagehide', persist);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', persist);
+    };
+  }, [draftSnapshot]);
 
   useEffect(() => {
     fetch('/api/capabilities')
@@ -678,16 +677,9 @@ function StudioApp() {
     }
   };
 
-  const currentDraft: StudioDraft | null = videoFile || captions.length ||
-      projectTitle !== 'Untitled Reel' || aspect !== 'r916' || styleConfig.style !== DEFAULT_STYLE_CONFIG.style
-    ? { id: activeLocalId, projectTitle, aspect, language, loopClip, styleConfig, captions, updatedAt: Date.now() }
-    : null;
-
   const archiveCurrentDraft = () => {
-    if (!currentDraft) return;
-    const next = [currentDraft, ...recentDrafts.filter((draft) => draft.id !== activeLocalId)];
-    saveRecentDrafts(next);
-    setRecentDrafts(next);
+    saveLocalDraft(draftSnapshot);
+    setRecentDrafts(loadRecentDrafts());
   };
 
   const resetProjectMedia = () => {
@@ -970,6 +962,11 @@ function StudioApp() {
                       onSrtFileDropped={(file) => void handleSrtFileDropped(file)}
                       onDropError={(msg) => toast.error(msg)}
                       onLoadSampleClip={() => void handleLoadSampleClip()}
+                      draftToResume={draftToResume && {
+                        title: draftToResume.projectTitle,
+                        onResume: () => openLocalProject(draftToResume),
+                      }}
+                      onStartNewProject={() => startProject()}
                       onAspectChange={setAspect}
                       onTrimChange={handleTrimChange}
                       onToggleImproveAudio={() => void handleToggleImproveAudio()}

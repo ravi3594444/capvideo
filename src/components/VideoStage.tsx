@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Camera, Eye, Mic2, PencilLine, Play, Settings2, Sparkles, Upload, Volume2 } from 'lucide-react';
+import { Camera, Eye, FolderOpen, Mic2, PencilLine, Play, Plus, Settings2, Sparkles, Upload, Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -20,7 +20,6 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import {
   classifyDroppedFile,
-  DEFAULT_STYLE_CONFIG,
   findActiveCaption,
   findPreviousCaption,
   formatSec,
@@ -120,10 +119,12 @@ interface VideoStageProps {
   replaceOriginalAudio: boolean;
   editingCue: CaptionCue | null;
   loadingSample: boolean;
+  draftToResume?: { title: string; onResume: () => void };
   onFileSelected: (file: File) => void;
   onSrtFileDropped: (file: File) => void;
   onDropError: (message: string) => void;
   onLoadSampleClip: () => void;
+  onStartNewProject: () => void;
   onAspectChange: (aspect: AspectRatio) => void;
   onTrimChange: (which: 'start' | 'end', value: number) => void;
   onToggleImproveAudio: () => void;
@@ -160,10 +161,12 @@ export function VideoStage({
   replaceOriginalAudio,
   editingCue,
   loadingSample,
+  draftToResume,
   onFileSelected,
   onSrtFileDropped,
   onDropError,
   onLoadSampleClip,
+  onStartNewProject,
   onAspectChange,
   onTrimChange,
   onToggleImproveAudio,
@@ -488,8 +491,10 @@ export function VideoStage({
             ) : (
               <div className="editor-dropzone">
                 <div className="editor-dropzone-copy">
-                  <h3>Add a video</h3>
-                  <p>Upload a clip to write, import, or generate captions.</p>
+                  <h3>{captions.length ? 'Attach a video' : 'Add a video'}</h3>
+                  <p>{captions.length
+                    ? 'Add your clip to preview these captions.'
+                    : 'Import a clip to add and preview captions.'}</p>
                   <div className="editor-import-actions">
                     <Button
                       type="button"
@@ -510,22 +515,34 @@ export function VideoStage({
                       <Camera className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Record</span>
                     </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="lg"
-                      disabled={loadingSample}
-                      onClick={onLoadSampleClip}
-                      className="editor-sample-button cursor-pointer"
-                    >
-                      <Play className="size-3.5" aria-hidden="true" />
-                      {loadingSample ? 'Loading sample…' : 'Try a sample clip'}
-                    </Button>
+                    {captions.length ? (
+                      <Button type="button" variant="ghost" size="lg" onClick={onStartNewProject} className="cursor-pointer">
+                        <Plus className="size-3.5" aria-hidden="true" /> New project
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="lg"
+                        disabled={loadingSample}
+                        onClick={onLoadSampleClip}
+                        className="cursor-pointer"
+                      >
+                        <Play className="size-3.5" aria-hidden="true" />
+                        {loadingSample ? 'Loading sample…' : 'Try a sample clip'}
+                      </Button>
+                    )}
                   </div>
+                  {draftToResume && (
+                    <button type="button" className="editor-resume-draft" onClick={draftToResume.onResume}
+                      aria-label={`Resume draft ${draftToResume.title}`} title={draftToResume.title}>
+                      <FolderOpen className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Resume {draftToResume.title}</span>
+                    </button>
+                  )}
                 </div>
                 <div className="editor-sample-poster" aria-hidden="true">
                   <img src="/assets/gallery/podcast.webp" alt="" width="360" height="640" />
-                  <CaptionOverlay cue={STYLE_PREVIEW_SAMPLE} currentTime={1.18} config={DEFAULT_STYLE_CONFIG} />
                 </div>
               </div>
             )}
