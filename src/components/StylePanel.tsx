@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Bookmark, BookmarkPlus, Check, ChevronDown, Pause, Play, RotateCcw, SlidersHorizontal, Trash2, Waves, X } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -149,6 +149,7 @@ export function StylePanel({
   const [replayKey, setReplayKey] = useState(0);
   const [filter, setFilter] = useState<LookFilter>('featured');
   const [showPreview, setShowPreview] = useState(false);
+  const previewToggleRef = useRef<HTMLButtonElement>(null);
 
   const displayedConfig = previewConfig ?? styleConfig;
   const textHeight = clampTextHeight(displayedConfig.textHeight);
@@ -169,8 +170,14 @@ export function StylePanel({
   };
 
   const preview = (candidate: StyleConfig, label: string) => {
-    replay();
+    setReplayKey((key) => key + 1);
     onPreviewChange(candidate, label);
+  };
+
+  const finishPreview = (config: StyleConfig | null, restoreFocus: boolean) => {
+    if (config) onChange(config);
+    else onPreviewChange(null);
+    if (restoreFocus) requestAnimationFrame(() => previewToggleRef.current?.focus());
   };
 
   const updateStyle = (candidate: StyleConfig) => {
@@ -199,7 +206,7 @@ export function StylePanel({
 
   return (
     <div className="caption-looks @container/style">
-      <div className="caption-look-preview" data-open={previewOpen}>
+      <div className="caption-look-preview" data-open={previewOpen} data-pending={Boolean(previewConfig)}>
         <div className="caption-look-preview-top">
           <div role="status" className="caption-look-status">
             <span>
@@ -211,15 +218,15 @@ export function StylePanel({
           </div>
           {previewConfig ? (
             <div className="caption-look-actions">
-              <button type="button" className="caption-look-icon" aria-label="Cancel preview" title="Cancel preview" onClick={() => onPreviewChange(null)}>
+              <button type="button" className="caption-look-icon" aria-label="Cancel preview" title="Cancel preview" onClick={(event) => finishPreview(null, event.detail === 0)}>
                 <X size={15} aria-hidden="true" />
               </button>
-              <button type="button" className="caption-look-apply" onClick={() => onChange(previewConfig)}>
+              <button type="button" className="caption-look-apply" onClick={(event) => finishPreview(previewConfig, event.detail === 0)}>
                 <Check size={14} aria-hidden="true" /> Apply
               </button>
             </div>
           ) : (
-            <button type="button" className="caption-look-preview-toggle" aria-expanded={previewOpen} onClick={() => setShowPreview((open) => !open)}>
+            <button ref={previewToggleRef} type="button" className="caption-look-preview-toggle" aria-expanded={previewOpen} onClick={() => setShowPreview((open) => !open)}>
               {previewOpen ? <X size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
               {previewOpen ? 'Hide' : 'Preview'}
             </button>
@@ -344,84 +351,31 @@ export function StylePanel({
         </StyleOptions>
 
         <StyleOptions label="Text & position" icon={<SlidersHorizontal size={16} aria-hidden="true" />}>
-          <div className="space-y-1.5">
-            <Label htmlFor="caption-base-style" className="text-xs font-semibold">Base style</Label>
-            <Select
-              value={displayedConfig.style}
-              onValueChange={(value) => {
-                const chosen = CAPTION_STYLE_CATALOG.find((item) => item.id === value);
-                if (!chosen) return;
-                preview({
-                  ...displayedConfig,
-                  style: chosen.id,
-                  fontFamily: chosen.defaultFont ?? displayedConfig.fontFamily,
-                  revealMode: chosen.defaultReveal,
-                  effect: chosen.defaultEffect,
-                }, chosen.label);
-              }}
-            >
-              <SelectTrigger id="caption-base-style" className="w-full h-9 bg-background text-xs">
-                <SelectValue>{CAPTION_STYLE_CATALOG.find((item) => item.id === displayedConfig.style)?.label}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {CAPTION_STYLE_CATALOG.map((item) => <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid grid-cols-1 @md/style:grid-cols-2 gap-2.5">
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-background/40 px-2.5 py-2">
-              <Label htmlFor="spotlight-auto-switch" className="text-xs font-medium cursor-pointer">
-                Auto Spotlight
-              </Label>
-              <Switch
-                id="spotlight-auto-switch"
-                checked={displayedConfig.spotlightAuto ?? true}
-                onCheckedChange={(checked) =>
-                  updateStyle({ ...displayedConfig, spotlightAuto: Boolean(checked) })
-                }
-              />
+          <div className="caption-look-tuning-grid">
+            <div className="space-y-1.5">
+              <Label htmlFor="caption-base-style" className="text-xs font-semibold">Base style</Label>
+              <Select
+                value={displayedConfig.style}
+                onValueChange={(value) => {
+                  const chosen = CAPTION_STYLE_CATALOG.find((item) => item.id === value);
+                  if (!chosen) return;
+                  preview({
+                    ...displayedConfig,
+                    style: chosen.id,
+                    fontFamily: chosen.defaultFont ?? displayedConfig.fontFamily,
+                    revealMode: chosen.defaultReveal,
+                    effect: chosen.defaultEffect,
+                  }, chosen.label);
+                }}
+              >
+                <SelectTrigger id="caption-base-style" className="w-full min-w-0 h-8 bg-background text-xs">
+                  <SelectValue>{CAPTION_STYLE_CATALOG.find((item) => item.id === displayedConfig.style)?.label}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {CAPTION_STYLE_CATALOG.map((item) => <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </div>
-
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-background/40 px-2.5 py-2">
-              <div>
-                <Label htmlFor="previous-caption-switch" className="text-xs font-medium cursor-pointer">
-                  Show previous phrase
-                </Label>
-                <p id="previous-caption-help" className="text-[11px] text-muted-foreground">
-                  {effectiveReveal.id === 'pop' ? 'Available with multiword reveals.' : 'Adds one faded line above the current phrase.'}
-                </p>
-              </div>
-              <Switch
-                id="previous-caption-switch"
-                aria-describedby="previous-caption-help"
-                checked={effectiveReveal.id !== 'pop' && displayedConfig.pageLayout === 'stack'}
-                disabled={effectiveReveal.id === 'pop'}
-                onCheckedChange={(checked) => updateStyle({ ...displayedConfig, pageLayout: checked ? 'stack' : 'replace' })}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-background/40 px-2.5 py-2">
-              <span className="text-xs font-medium text-foreground">Blend</span>
-              <div className="inline-flex items-center gap-0.5 rounded bg-muted p-0.5">
-                {(['normal', 'difference'] as const).map((bm) => (
-                  <button
-                    key={bm}
-                    type="button"
-                    aria-pressed={(displayedConfig.blendMode ?? 'normal') === bm}
-                    onClick={() => updateStyle({ ...displayedConfig, blendMode: bm })}
-                    className={`cap-word-chip px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer capitalize whitespace-nowrap ${
-                      (displayedConfig.blendMode ?? 'normal') === bm
-                        ? 'bg-primary text-primary-foreground'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    {bm === 'normal' ? 'Std' : 'Invert'}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 @sm/style:grid-cols-3 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="caption-font-trigger" className="text-xs font-semibold">
                 Base font
@@ -432,7 +386,7 @@ export function StylePanel({
                   if (val) updateStyle({ ...displayedConfig, fontFamily: val as CaptionFont });
                 }}
               >
-                <SelectTrigger id="caption-font-trigger" className="w-full h-9 bg-background text-xs">
+                <SelectTrigger id="caption-font-trigger" className="w-full min-w-0 h-8 bg-background text-xs">
                   <SelectValue>{CAPTION_FONT_OPTIONS.find((font) => font.id === displayedConfig.fontFamily)?.label}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
@@ -474,13 +428,13 @@ export function StylePanel({
               <Label htmlFor="caption-accent-color" className="text-xs font-semibold">
                 Accent colour
               </Label>
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2 min-w-0">
                 <input
                   id="caption-accent-color"
                   type="color"
                   value={displayedConfig.accentColor}
                   onChange={(e) => updateStyle({ ...displayedConfig, accentColor: e.target.value })}
-                  className="w-11 h-9 p-1 rounded-lg border border-input bg-background cursor-pointer"
+                  className="w-8 h-8 shrink-0 p-0.5 rounded-md border border-input bg-background cursor-pointer"
                 />
                 <span className="font-mono text-xs text-muted-foreground uppercase tabular-nums">
                   {displayedConfig.accentColor}
@@ -488,47 +442,9 @@ export function StylePanel({
               </div>
             </div>
           </div>
-          <div className="grid grid-cols-1 @md/style:grid-cols-2 gap-4">
+          <div className="caption-look-tuning-grid caption-look-slider-grid">
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold">
-                <Label htmlFor="caption-vertical-position">Vertical position</Label>
-                <span className="font-mono text-muted-foreground tabular-nums">{customPosition ?? presetPosition}%</span>
-              </div>
-              <Slider
-                id="caption-vertical-position"
-                aria-label="Vertical position"
-                getAriaValueText={(_, value) => `${value}% down the frame`}
-                min={0}
-                max={100}
-                step={1}
-                value={[customPosition ?? presetPosition]}
-                onValueChange={(value) => updateStyle({
-                  ...displayedConfig, verticalPosition: clampVerticalPosition(typeof value === 'number' ? value : value[0]),
-                })}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold">
-                <Label htmlFor="caption-text-height">Text height</Label>
-                <span className="font-mono text-muted-foreground tabular-nums">{textHeight}%</span>
-              </div>
-              <Slider
-                id="caption-text-height"
-                aria-label="Text height"
-                getAriaValueText={(_, value) => `${value}% tall`}
-                min={TEXT_HEIGHT.min}
-                max={TEXT_HEIGHT.max}
-                step={5}
-                value={[textHeight]}
-                onValueChange={(value) => updateStyle({
-                  ...displayedConfig, textHeight: clampTextHeight(typeof value === 'number' ? value : value[0]),
-                })}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold">
+              <div className="flex items-center justify-between gap-1 text-xs font-semibold">
                 <Label htmlFor="caption-font-size">Text size</Label>
                 <span className="font-mono text-muted-foreground tabular-nums">
                   {displayedConfig.fontSize}px
@@ -551,18 +467,37 @@ export function StylePanel({
             </div>
 
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold">
+              <div className="flex items-center justify-between gap-1 text-xs font-semibold">
+                <Label htmlFor="caption-text-height">Text height</Label>
+                <span className="font-mono text-muted-foreground tabular-nums">{textHeight}%</span>
+              </div>
+              <Slider
+                id="caption-text-height"
+                aria-label="Text height"
+                getAriaValueText={(_, value) => `${value}% tall`}
+                min={TEXT_HEIGHT.min}
+                max={TEXT_HEIGHT.max}
+                step={5}
+                value={[textHeight]}
+                onValueChange={(value) => updateStyle({
+                  ...displayedConfig, textHeight: clampTextHeight(typeof value === 'number' ? value : value[0]),
+                })}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-1 text-xs font-semibold">
                 <Label htmlFor="caption-word-spacing">Word spacing</Label>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-1">
                   {clampWordSpacing(displayedConfig.wordSpacing) !== 0.26 && (
                     <button
                       type="button"
                       onClick={() => updateStyle({ ...displayedConfig, wordSpacing: 0.26 })}
-                      className="text-[11px] text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5 cursor-pointer"
-                      title="Reset word spacing to default (0.26em)"
+                      className="caption-look-spacing-action text-muted-foreground hover:text-foreground cursor-pointer"
+                      aria-label="Reset word spacing"
+                      title="Reset word spacing"
                     >
-                      <RotateCcw className="w-2.5 h-2.5" aria-hidden="true" />
-                      <span>Reset</span>
+                      <RotateCcw className="w-3 h-3" aria-hidden="true" />
                     </button>
                   )}
                   <span className="font-mono text-muted-foreground tabular-nums">
@@ -584,6 +519,80 @@ export function StylePanel({
                   }
                 }}
               />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-1 text-xs font-semibold">
+                <Label htmlFor="caption-vertical-position">Vertical position</Label>
+                <span className="font-mono text-muted-foreground tabular-nums">{customPosition ?? presetPosition}%</span>
+              </div>
+              <Slider
+                id="caption-vertical-position"
+                aria-label="Vertical position"
+                getAriaValueText={(_, value) => `${value}% down the frame`}
+                min={0}
+                max={100}
+                step={1}
+                value={[customPosition ?? presetPosition]}
+                onValueChange={(value) => updateStyle({
+                  ...displayedConfig, verticalPosition: clampVerticalPosition(typeof value === 'number' ? value : value[0]),
+                })}
+              />
+            </div>
+          </div>
+          <div className="caption-look-advanced">
+            <div className="caption-look-advanced-row">
+              <Label htmlFor="spotlight-auto-switch" className="text-xs font-medium cursor-pointer">
+                Auto Spotlight
+              </Label>
+              <Switch
+                id="spotlight-auto-switch"
+                size="sm"
+                checked={displayedConfig.spotlightAuto ?? true}
+                onCheckedChange={(checked) =>
+                  updateStyle({ ...displayedConfig, spotlightAuto: Boolean(checked) })
+                }
+              />
+            </div>
+
+            <div className="caption-look-advanced-row">
+              <div>
+                <Label htmlFor="previous-caption-switch" className="text-xs font-medium cursor-pointer">
+                  Show previous phrase
+                </Label>
+                <p id="previous-caption-help" className="text-[11px] text-muted-foreground">
+                  {effectiveReveal.id === 'pop' ? 'Available with multiword reveals.' : 'Adds one faded line above the current phrase.'}
+                </p>
+              </div>
+              <Switch
+                id="previous-caption-switch"
+                size="sm"
+                aria-describedby="previous-caption-help"
+                checked={effectiveReveal.id !== 'pop' && displayedConfig.pageLayout === 'stack'}
+                disabled={effectiveReveal.id === 'pop'}
+                onCheckedChange={(checked) => updateStyle({ ...displayedConfig, pageLayout: checked ? 'stack' : 'replace' })}
+              />
+            </div>
+
+            <div className="caption-look-advanced-row">
+              <span className="text-xs font-medium text-foreground">Blend</span>
+              <div className="inline-flex items-center gap-0.5 rounded bg-muted p-0.5">
+                {(['normal', 'difference'] as const).map((bm) => (
+                  <button
+                    key={bm}
+                    type="button"
+                    aria-pressed={(displayedConfig.blendMode ?? 'normal') === bm}
+                    onClick={() => updateStyle({ ...displayedConfig, blendMode: bm })}
+                    className={`cap-word-chip px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer capitalize whitespace-nowrap ${
+                      (displayedConfig.blendMode ?? 'normal') === bm
+                        ? 'bg-primary text-primary-foreground'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {bm === 'normal' ? 'Std' : 'Invert'}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </StyleOptions>

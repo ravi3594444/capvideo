@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, ChevronDown, Eye, Mic2, PencilLine, Play, Settings2, Sparkles, Upload, Volume2 } from 'lucide-react';
+import { Popover } from '@base-ui/react/popover';
+import { Camera, Eye, Mic2, PencilLine, Play, Settings2, Sparkles, Upload, Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -238,15 +239,15 @@ export function VideoStage({
   };
 
   return (
-    <div className="@container/stage">
+    <div className="workspace-stage-root @container/stage">
       <Card className="workspace-stage-card">
         <CardHeader className="editor-preview-heading">
           <div className="editor-preview-heading-row">
-            <div className="min-w-0">
+            <div className="editor-preview-name">
               <CardTitle>
                 <h2 className="workspace-section-title">Preview</h2>
               </CardTitle>
-              {videoUrl && <CardDescription title={fileInfo} className="mt-0.5 truncate text-xs tabular-nums">
+              {videoUrl && <CardDescription title={fileInfo} className="editor-preview-filename truncate text-xs tabular-nums" data-auditioning={Boolean(previewLabel)}>
                 {previewLabel ? `Previewing ${previewLabel}` : fileInfo}
               </CardDescription>}
             </div>
@@ -262,8 +263,173 @@ export function VideoStage({
                 <Button type="button" variant="outline" size="sm" aria-label="Change video" title="Change video"
                   onClick={() => fileInputRef.current?.click()} className="cursor-pointer whitespace-nowrap">
                   <Upload className="size-3.5" aria-hidden="true" />
-                  <span className="hidden @xl/stage:inline">Change video</span>
+                  <span className="hidden @2xl/stage:inline">Change video</span>
                 </Button>
+                <Popover.Root>
+                  <Popover.Trigger
+                    render={<Button type="button" variant="ghost" size="sm" />}
+                    aria-label="Framing & audio"
+                    title="Framing & audio"
+                  >
+                    <Settings2 className="size-4" aria-hidden="true" />
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Positioner side="bottom" align="end" sideOffset={9} collisionPadding={12} className="editor-clip-positioner">
+                      <Popover.Popup className="editor-clip-settings">
+                        <Popover.Title className="editor-clip-settings-heading">Framing &amp; audio</Popover.Title>
+                        <div className="space-y-4">
+                          <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                variant={showSafeGuides ? 'default' : 'outline'}
+                                size="sm"
+                                aria-pressed={showSafeGuides}
+                                onClick={() => setShowSafeGuides((v) => !v)}
+                                className="cursor-pointer whitespace-nowrap"
+                              >
+                                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Safe area guides</span>
+                              </Button>
+                              {captions.length > 0 && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={handleOpenActiveFix}
+                                  className="cursor-pointer whitespace-nowrap"
+                                >
+                                  <PencilLine className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Edit current caption</span>
+                                </Button>
+                              )}
+                            </div>
+
+                          <Separator />
+
+                          {duration > 0 && (
+                              <div className="grid grid-cols-2 gap-4">
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between text-xs font-medium">
+                                    <Label htmlFor="trim-start-slider">Trim start</Label>
+                                    <span className="font-mono text-muted-foreground tabular-nums">
+                                      {formatSec(trimStart)}
+                                    </span>
+                                  </div>
+                                  <Slider
+                                    id="trim-start-slider"
+                                    aria-label="Trim start"
+                                    min={0}
+                                    max={Math.max(0.2, duration)}
+                                    step={0.1}
+                                    value={[trimStart]}
+                                    onValueChange={(val) => {
+                                      const next = Array.isArray(val) ? val[0] : val;
+                                      if (typeof next === 'number') onTrimChange('start', next);
+                                    }}
+                                  />
+                                </div>
+
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between text-xs font-medium">
+                                    <Label htmlFor="trim-end-slider">Trim end</Label>
+                                    <span className="font-mono text-muted-foreground tabular-nums">
+                                      {formatSec(trimEnd)}
+                                    </span>
+                                  </div>
+                                  <Slider
+                                    id="trim-end-slider"
+                                    aria-label="Trim end"
+                                    min={0}
+                                    max={Math.max(0.2, duration)}
+                                    step={0.1}
+                                    value={[trimEnd]}
+                                    onValueChange={(val) => {
+                                      const next = Array.isArray(val) ? val[0] : val;
+                                      if (typeof next === 'number') onTrimChange('end', next);
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                          )}
+
+                          <Separator />
+
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <h3 className="font-heading text-xs font-bold text-foreground flex items-center gap-1.5">
+                                  <Volume2 className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
+                                  <span>Remove background noise</span>
+                                </h3>
+                                <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                                  Cuts fan hum, room echo, and hiss during playback &amp; export.
+                                </p>
+                              </div>
+                              <Switch
+                                id="improve-audio-switch"
+                                aria-label="Remove background noise"
+                                checked={improveAudio}
+                                onCheckedChange={() => onToggleImproveAudio()}
+                              />
+                            </div>
+
+                            {improveAudio && (
+                              <div className="space-y-2 pt-0.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-medium text-muted-foreground">
+                                    Filter level
+                                  </span>
+                                  <div className="inline-flex items-center gap-1 rounded-lg bg-muted/60 p-0.5 border border-border">
+                                    <button
+                                      type="button"
+                                      aria-pressed={noiseStrength === 'clean'}
+                                      onClick={() => onNoiseStrengthChange('clean')}
+                                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                                        noiseStrength === 'clean'
+                                          ? 'bg-primary text-primary-foreground'
+                                          : 'text-muted-foreground hover:text-foreground'
+                                      }`}
+                                    >
+                                      Natural
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-pressed={noiseStrength === 'strong'}
+                                      onClick={() => onNoiseStrengthChange('strong')}
+                                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                                        noiseStrength === 'strong'
+                                          ? 'bg-primary text-primary-foreground'
+                                          : 'text-muted-foreground hover:text-foreground'
+                                      }`}
+                                    >
+                                      Strong isolate
+                                    </button>
+                                  </div>
+                                </div>
+                                <Progress value={audioMeterPct} className="h-1.5" aria-label="Audio output level" />
+                              </div>
+                            )}
+
+                            {audioStatus && !audioStatus.startsWith('Off') && (
+                              <p role="status" aria-live="polite" className="text-[11px] text-muted-foreground">
+                                {audioStatus}
+                              </p>
+                            )}
+
+                            {voiceoverActive && (
+                              <div className="rounded-lg border border-border bg-muted/50 px-3 py-2 flex items-center gap-2 text-xs text-foreground">
+                                <Mic2 className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
+                                <span>
+                                  AI Voiceover active ({replaceOriginalAudio ? 'original noisy audio muted' : 'blended over video audio'}).
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </Popover.Popup>
+                    </Popover.Positioner>
+                  </Popover.Portal>
+                </Popover.Root>
               </div>
             )}
             <input
@@ -426,163 +592,6 @@ export function VideoStage({
               <SubjectForeground videoRef={videoRef} source={videoUrl} />
             )}
           </div>
-
-          {videoUrl && <details className="workspace-video-settings">
-            <summary>
-              <Settings2 className="size-4" aria-hidden="true" />
-              Framing &amp; audio
-              <ChevronDown className="size-4" aria-hidden="true" />
-            </summary>
-            <div className="space-y-4 pt-2">
-              <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant={showSafeGuides ? 'default' : 'outline'}
-                    size="sm"
-                    aria-pressed={showSafeGuides}
-                    onClick={() => setShowSafeGuides((v) => !v)}
-                    className="cursor-pointer whitespace-nowrap"
-                  >
-                    <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Safe area guides</span>
-                  </Button>
-                  {captions.length > 0 && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={handleOpenActiveFix}
-                      className="cursor-pointer whitespace-nowrap"
-                    >
-                      <PencilLine className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Edit current caption</span>
-                    </Button>
-                  )}
-                </div>
-
-              <Separator />
-
-              {duration > 0 && (
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs font-medium">
-                        <Label htmlFor="trim-start-slider">Trim start</Label>
-                        <span className="font-mono text-muted-foreground tabular-nums">
-                          {formatSec(trimStart)}
-                        </span>
-                      </div>
-                      <Slider
-                        id="trim-start-slider"
-                        aria-label="Trim start"
-                        min={0}
-                        max={Math.max(0.2, duration)}
-                        step={0.1}
-                        value={[trimStart]}
-                        onValueChange={(val) => {
-                          const next = Array.isArray(val) ? val[0] : val;
-                          if (typeof next === 'number') onTrimChange('start', next);
-                        }}
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs font-medium">
-                        <Label htmlFor="trim-end-slider">Trim end</Label>
-                        <span className="font-mono text-muted-foreground tabular-nums">
-                          {formatSec(trimEnd)}
-                        </span>
-                      </div>
-                      <Slider
-                        id="trim-end-slider"
-                        aria-label="Trim end"
-                        min={0}
-                        max={Math.max(0.2, duration)}
-                        step={0.1}
-                        value={[trimEnd]}
-                        onValueChange={(val) => {
-                          const next = Array.isArray(val) ? val[0] : val;
-                          if (typeof next === 'number') onTrimChange('end', next);
-                        }}
-                      />
-                    </div>
-                  </div>
-              )}
-
-              <Separator />
-
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3 className="font-heading text-xs font-bold text-foreground flex items-center gap-1.5">
-                      <Volume2 className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
-                      <span>Remove background noise</span>
-                    </h3>
-                    <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
-                      Cuts fan hum, room echo, and hiss during playback &amp; export.
-                    </p>
-                  </div>
-                  <Switch
-                    id="improve-audio-switch"
-                    aria-label="Remove background noise"
-                    checked={improveAudio}
-                    onCheckedChange={() => onToggleImproveAudio()}
-                  />
-                </div>
-
-                {improveAudio && (
-                  <div className="space-y-2 pt-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-muted-foreground">
-                        Filter level
-                      </span>
-                      <div className="inline-flex items-center gap-1 rounded-lg bg-muted/60 p-0.5 border border-border">
-                        <button
-                          type="button"
-                          aria-pressed={noiseStrength === 'clean'}
-                          onClick={() => onNoiseStrengthChange('clean')}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                            noiseStrength === 'clean'
-                              ? 'bg-primary text-primary-foreground'
-                              : 'text-muted-foreground hover:text-foreground'
-                          }`}
-                        >
-                          Natural
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={noiseStrength === 'strong'}
-                          onClick={() => onNoiseStrengthChange('strong')}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                            noiseStrength === 'strong'
-                              ? 'bg-primary text-primary-foreground'
-                              : 'text-muted-foreground hover:text-foreground'
-                          }`}
-                        >
-                          Strong isolate
-                        </button>
-                      </div>
-                    </div>
-                    <Progress value={audioMeterPct} className="h-1.5" aria-label="Audio output level" />
-                  </div>
-                )}
-
-                {audioStatus && !audioStatus.startsWith('Off') && (
-                  <p role="status" aria-live="polite" className="text-[11px] text-muted-foreground">
-                    {audioStatus}
-                  </p>
-                )}
-
-                {voiceoverActive && (
-                  <div className="rounded-lg border border-border bg-muted/50 px-3 py-2 flex items-center gap-2 text-xs text-foreground">
-                    <Mic2 className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
-                    <span>
-                      AI Voiceover active ({replaceOriginalAudio ? 'original noisy audio muted' : 'blended over video audio'}).
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-          </details>}
         </CardContent>
       </Card>
 
