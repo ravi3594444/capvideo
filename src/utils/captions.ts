@@ -714,6 +714,18 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   },
 ];
 
+export const CAPTION_STYLE_LIBRARY = [
+  'pack-focus-cut', 'pack-broadcast', 'pack-depth-headline', 'pack-marker-line',
+  'pack-editorial-accent', 'pack-white-label', 'pack-signal-highlight', 'pack-pop-word',
+].flatMap(id => CURATED_PRESET_PACKS.filter(pack => pack.id === id));
+
+export const CAPTION_LIBRARY_FILTERS = [
+  { id: 'all', label: 'All styles' },
+  { id: 'context', label: 'Context' },
+  { id: 'clean', label: 'Clean' },
+  { id: 'social', label: 'Motion' },
+] as const;
+
 export function getCaptionPresetStyle(preset: CuratedPresetPack, textHeight?: number): StyleConfig {
   return { ...DEFAULT_STYLE_CONFIG, textHeight, ...preset.apply };
 }
@@ -1179,7 +1191,21 @@ export function regroupCaptionsSmart(
 // Unified Word + Frame Animation Evaluator (1:1 DOM Stage & Canvas)
 // =====================================================================
 
-export type WordShadowMode = 'none' | 'soft' | 'outline' | 'heavy-outline' | 'neon';
+export type WordShadowMode = 'none' | 'soft' | 'outline' | 'heavy-outline' | 'glow' | 'neon';
+
+export const CAPTION_DEPTH_OUTLINE = {
+  color: '#ffffffe6', widthEm: 0.042, shadow: '#000c', shadowOffsetEm: 0.035, shadowBlurEm: 0.05,
+};
+
+export function getCaptionGlow(color: string) {
+  const hex = /^#[\da-f]{6}$/i.test(color);
+  // Back to front. The dark edge keeps the halo readable on bright video.
+  return [
+    { color: '#000b', blurEm: 0.10, offsetEm: 0.04 },
+    { color: hex ? `${color}66` : color, blurEm: 0.42, offsetEm: 0 },
+    { color: hex ? `${color}d9` : color, blurEm: 0.15, offsetEm: 0 },
+  ];
+}
 
 export interface WordVisualSpec {
   displayText: string;
@@ -1580,7 +1606,7 @@ export function getWordVisualSpec(opts: {
   const contextual = usesContextEmphasis(style, effectiveReveal);
   if (contextual) {
     const spoken = isPast || (isOn && (wordElapsedSec ?? 0) >= 0);
-    spec = getContextWordSpec(style, fontFamily, baseFont, word, spoken ? emphasisRole : undefined, accentColor, isOn);
+    spec = getContextWordSpec(style, fontFamily, baseFont, word, spoken ? emphasisRole : undefined, accentColor);
   } else if (effectiveReveal === 'pop') {
     spec.isHidden = !isOn;
     if (isOn) {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ALLOWED_STYLES } from '../lib/validation';
 import {
   buildSrt,
+  CAPTION_STYLE_LIBRARY,
   captionsFromSegments,
   captionsFromText,
   captionsFromWords,
@@ -28,6 +29,7 @@ import {
   getCaptionFit,
   getCaptionFrameFit,
   getCaptionFontStack,
+  getCaptionGlow,
   getCaptionPlacement,
   getCaptionPresetStyle,
   getCaptionTimelineLayout,
@@ -709,6 +711,22 @@ test('context color follows an exact spoken occurrence and survives draft storag
   const regrouped = regroupCaptionsSmart([first, second], '2');
   assert.deepEqual(regrouped.flatMap(item => getCaptionEmphasis(item).map(mark => item.text.split(' ')[mark.index])), ['value.']);
   assert.deepEqual(getCaptionEmphasis({ ...cue, text: 'New words here.' }, false), []);
+});
+
+test('Focus Cut keeps the same glow on every visible word for the whole phrase', () => {
+  const focus = getCaptionPresetStyle(CAPTION_STYLE_LIBRARY.find(look => look.id === 'pack-focus-cut')!);
+  const phrase = ['The', 'lesson', 'stays'];
+  const renderAtWord = (activeWordIndex: number) => phrase.map((word, index) => getWordVisualSpec({
+    ...focus, word, wordIndex: index, activeWordIndex, wordElapsedSec: 0.12, emphasisRole: index === 1 ? 'key' : undefined,
+  }));
+  const [before, on, after] = [0, 1, 2].map(renderAtWord);
+  assert.deepEqual(before.map(spec => spec.color), ['#ffffff', '#ffffff', '#ffffff']);
+  assert.deepEqual(on.map(spec => spec.color), ['#ffffff', focus.accentColor, '#ffffff']);
+  assert.deepEqual(after, on);
+  assert.ok([...before, ...on, ...after].every(spec => spec.shadowMode === 'glow' && !spec.isHidden));
+  assert.deepEqual(getCaptionGlow(before[1].color).map(shadow => shadow.blurEm), getCaptionGlow(on[1].color).map(shadow => shadow.blurEm));
+  assert.match(getCaptionGlow(before[1].color)[2].color, /^#ffffff/);
+  assert.ok(getCaptionGlow(on[1].color)[2].color.startsWith(focus.accentColor));
 });
 
 test('local emphasis reads figures and nearby negation without coloring filler words', () => {

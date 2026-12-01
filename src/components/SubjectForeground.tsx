@@ -5,14 +5,18 @@ export function SubjectForeground({ videoRef, source }: {
   source: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [status, setStatus] = useState<'loading' | 'ready' | 'seeking' | 'error'>('loading');
 
   useEffect(() => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     const frameElement = canvas?.parentElement;
     const ctx = canvas?.getContext('2d');
-    if (!video || !canvas || !frameElement || !ctx) return;
+    if (!video || !canvas || !frameElement) return;
+    if (!ctx) {
+      setStatus('error');
+      return;
+    }
 
     let active = true;
     let failed = false;
@@ -25,7 +29,6 @@ export function SubjectForeground({ videoRef, source }: {
     setStatus('loading');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    const model = import('../utils/subjectMask').then(({ createSubjectMask }) => createSubjectMask());
     const paint = () => {
       if (!mask || video.seeking || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return false;
       const ratio = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight));
@@ -48,8 +51,12 @@ export function SubjectForeground({ videoRef, source }: {
       lastSample = now;
       lastTime = video.currentTime;
       try {
-        mask ??= await model;
-        if (!active || sampleRevision !== revision) return;
+        if (!mask) {
+          const { createSubjectMask } = await import('../utils/subjectMask');
+          if (!active) return;
+          mask = createSubjectMask();
+        }
+        if (sampleRevision !== revision) return;
         await mask.update(video);
         if (active && sampleRevision === revision && paint()) setStatus('ready');
       } catch {
@@ -80,7 +87,7 @@ export function SubjectForeground({ videoRef, source }: {
       lastSample = -Infinity;
       mask?.clear();
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (!failed) setStatus('loading');
+      if (!failed) setStatus(current => current === 'ready' ? 'seeking' : current);
     };
     const updatePausedFrame = () => {
       clearFrame();
@@ -107,15 +114,15 @@ export function SubjectForeground({ videoRef, source }: {
       video.removeEventListener('pause', refreshOnPause);
       resize.disconnect();
       frameElement.style.removeProperty('--caption-depth-anchor');
-      void model.then(mask => mask.clear()).catch(() => {});
+      mask?.clear();
     };
   }, [videoRef, source]);
 
   return (
     <>
       <canvas ref={canvasRef} className="caption-subject-foreground" data-mask-status={status} aria-hidden="true" />
-      {status !== 'ready' && <span className="caption-subject-status" role="status">
-        {status === 'loading' ? 'Loading subject mask…' : 'Subject masking is unavailable in this browser.'}
+      {(status === 'loading' || status === 'error') && <span className="caption-subject-status" role="status">
+        {status === 'loading' ? 'Loading subject mask…' : 'Subject mask unavailable. Showing captions in front.'}
       </span>}
     </>
   );
