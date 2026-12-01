@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { ALLOWED_STYLES } from '../lib/validation';
 import {
   buildSrt,
-  CAPTION_STYLE_LIBRARY,
   captionsFromSegments,
   captionsFromText,
   captionsFromWords,
@@ -714,7 +713,7 @@ test('context color follows an exact spoken occurrence and survives draft storag
 });
 
 test('Focus Cut keeps the same glow on every visible word for the whole phrase', () => {
-  const focus = getCaptionPresetStyle(CAPTION_STYLE_LIBRARY.find(look => look.id === 'pack-focus-cut')!);
+  const focus = getCaptionPresetStyle(CURATED_PRESET_PACKS.find(look => look.id === 'pack-focus-cut')!);
   const phrase = ['The', 'lesson', 'stays'];
   const renderAtWord = (activeWordIndex: number) => phrase.map((word, index) => getWordVisualSpec({
     ...focus, word, wordIndex: index, activeWordIndex, wordElapsedSec: 0.12, emphasisRole: index === 1 ? 'key' : undefined,
