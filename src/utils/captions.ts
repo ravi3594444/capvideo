@@ -1,5 +1,6 @@
 import { getCaptionWords, validateEmphasis, type CaptionEmphasis, type EmphasisRole } from '../../shared/captionEmphasis.ts';
 import { CONTEXT_PRESET_PACKS, getContextWordSpec, usesContextEmphasis } from './contextLooks.ts';
+import { getCaptionContrastInk, isLightColor } from './captionPaint.ts';
 
 export type AspectRatio = 'r916' | 'r11' | 'r169';
 export type CaptionStyle =
@@ -778,14 +779,6 @@ export interface CaptionContainerSpec {
   backdropRadiusEm: number;
 }
 
-function isLightColor(hex: string): boolean {
-  const red = parseInt(hex.slice(1, 3), 16) / 255;
-  const green = parseInt(hex.slice(3, 5), 16) / 255;
-  const blue = parseInt(hex.slice(5, 7), 16) / 255;
-  const linear = (channel: number) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-  return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue) > 0.179;
-}
-
 export function getCaptionContainerSpec(style: CaptionStyle, effect?: EntranceEffect, accentColor?: string): CaptionContainerSpec {
   const hasDarkTint = style === 'st-cinema' && accentColor && /^#[\da-f]{6}$/i.test(accentColor) && !isLightColor(accentColor);
   const isEditorialStrip = style === 'st-editorial' && effect === 'maskSlide';
@@ -1181,20 +1174,6 @@ export function regroupCaptionsSmart(
 
 export type WordShadowMode = 'none' | 'soft' | 'outline' | 'heavy-outline' | 'glow' | 'neon';
 
-export const CAPTION_DEPTH_OUTLINE = {
-  color: '#ffffffe6', widthEm: 0.042, shadow: '#000c', shadowOffsetEm: 0.035, shadowBlurEm: 0.05,
-};
-
-export function getCaptionGlow(color: string) {
-  const hex = /^#[\da-f]{6}$/i.test(color);
-  // Back to front. The dark edge keeps the halo readable on bright video.
-  return [
-    { color: '#000b', blurEm: 0.10, offsetEm: 0.04 },
-    { color: hex ? `${color}66` : color, blurEm: 0.42, offsetEm: 0 },
-    { color: hex ? `${color}d9` : color, blurEm: 0.15, offsetEm: 0 },
-  ];
-}
-
 export interface WordVisualSpec {
   displayText: string;
   fontCss: string;
@@ -1207,8 +1186,7 @@ export interface WordVisualSpec {
   translateYEm: number;
   rotateDeg: number;
   shadowMode: WordShadowMode;
-  glitchDxPx?: number;
-  glitchColorShift?: boolean;
+  glitchOffsetEm?: number;
   isSpotlightKey?: boolean;
   isHidden?: boolean;
   outlineColor?: string;
@@ -1475,7 +1453,7 @@ export function getWordVisualSpec(opts: {
         fontWeight: 800,
         fontStyle: 'normal',
         color: isOn
-          ? '#111111'
+          ? getCaptionContrastInk(accentColor)
           : isPast
             ? CAP_PALETTE[wordIndex % CAP_PALETTE.length]
             : '#ffffff',
@@ -1528,8 +1506,8 @@ export function getWordVisualSpec(opts: {
         fontCss: baseFont,
         fontWeight: 800,
         fontStyle: 'normal',
-        color: isOn ? '#111111' : '#ffffff',
-        backgroundColor: isOn ? '#fde047' : null,
+        color: isOn ? getCaptionContrastInk(accentColor) : '#ffffff',
+        backgroundColor: isOn ? accentColor : null,
         opacity: 1,
         scale: 1,
         translateYEm: 0,
@@ -1564,7 +1542,7 @@ export function getWordVisualSpec(opts: {
     spec.scale = 1;
   } else if (style === 'st-typewriter' && effect === 'flipUp') {
     spec.displayText = word.toUpperCase();
-    spec.color = '#ffffff';
+    spec.color = isOn ? getCaptionContrastInk(accentColor) : '#ffffff';
     spec.backgroundColor = isOn ? accentColor : null;
     spec.borderRadiusEm = 0.14;
     spec.shadowMode = 'none';
@@ -1583,7 +1561,7 @@ export function getWordVisualSpec(opts: {
       spec.shadowMode = 'outline';
     } else {
       spec.backgroundColor = accentColor;
-      spec.color = isLightColor(accentColor) ? '#111111' : '#ffffff';
+      spec.color = getCaptionContrastInk(accentColor);
       spec.borderRadiusEm = usesKeywordTag ? 0.35 : 0.5;
     }
   }
@@ -1594,7 +1572,8 @@ export function getWordVisualSpec(opts: {
   const contextual = usesContextEmphasis(style, effectiveReveal);
   if (contextual) {
     const spoken = isPast || (isOn && (wordElapsedSec ?? 0) >= 0);
-    spec = getContextWordSpec(style, fontFamily, baseFont, word, spoken ? emphasisRole : undefined, accentColor);
+    const showEmphasis = style === 'st-hormozi' || spoken;
+    spec = getContextWordSpec(style, fontFamily, baseFont, word, showEmphasis ? emphasisRole : undefined, accentColor);
   } else if (effectiveReveal === 'pop') {
     spec.isHidden = !isOn;
     if (isOn) {
@@ -1666,8 +1645,7 @@ export function getWordVisualSpec(opts: {
   } else if (effect === 'glitch') {
     if (progress < 0.7 || isOn) {
       const jitterSeed = Math.sin((currentTimeSec * 31 + wordIndex * 17) * 2.1);
-      spec.glitchDxPx = Math.round(jitterSeed * 3.5);
-      spec.glitchColorShift = true;
+      spec.glitchOffsetEm = jitterSeed * 0.14;
     }
   }
 

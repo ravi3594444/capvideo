@@ -1,5 +1,4 @@
 import {
-  CAPTION_DEPTH_OUTLINE,
   CAPTION_LAYOUT,
   clampWordSpacing,
   createCaptionLayout,
@@ -9,7 +8,6 @@ import {
   getCaptionBlockMotion,
   getCaptionContainerSpec,
   getCaptionFrameFit,
-  getCaptionGlow,
   getCaptionPlacement,
   getCaptionWordClock,
   getDepthRowAppearance,
@@ -22,6 +20,7 @@ import {
   type CaptionCue,
   type StyleConfig,
 } from './captions';
+import { CAPTION_DEPTH_OUTLINE, drawCaptionText, getCaptionWordPaint } from './captionPaint';
 import type { AudioGraphHandle, NoiseCleanStrength } from './audioEngine';
 
 export const VIDEO_EXPORT_DIMENSIONS = {
@@ -71,6 +70,26 @@ function snapshotVideo(video: HTMLVideoElement, target: CanvasRenderingContext2D
   return target.canvas;
 }
 
+async function loadCaptionFonts(captions: CaptionCue[], config: StyleConfig) {
+  const fonts = new Set<string>();
+  const glyphs = [...new Set(captions.map(cue => cue.text).join(''))].join('');
+  if (!glyphs) return;
+  for (const wordIndex of [0, 1]) {
+    for (const activeWordIndex of [wordIndex - 1, wordIndex, wordIndex + 1]) {
+      for (const isSpotlightKey of [false, true]) {
+        const spec = getWordVisualSpec({
+          ...config, word: 'Caption', wordIndex, activeWordIndex, isSpotlightKey,
+          isHeadlineWord: isSpotlightKey, emphasisRole: isSpotlightKey ? 'key' : undefined,
+          effect: resolveEffectiveEffect(config),
+        });
+        fonts.add(`${spec.fontStyle} ${spec.fontWeight} 24px ${spec.fontCss}`);
+      }
+    }
+  }
+  if (config.pageLayout === 'stack') fonts.add('600 24px "Manrope", sans-serif');
+  await Promise.allSettled([...fonts].map(font => document.fonts.load(font, glyphs)));
+}
+
 export async function exportBurnedInWebM(
   opts: ExportOptions
 ): Promise<{ blob: Blob; usedCleanAudio: boolean; usedAiVoice: boolean }> {
@@ -102,13 +121,19 @@ export async function exportBurnedInWebM(
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Could not initialize export canvas.');
+  const videoContext = canvas.getContext('2d');
+  const captionLayer = styleConfig.blendMode === 'difference' ? document.createElement('canvas') : null;
+  if (captionLayer) {
+    captionLayer.width = width;
+    captionLayer.height = height;
+  }
+  const ctx = captionLayer ? captionLayer.getContext('2d') : videoContext;
+  if (!videoContext || !ctx) throw new Error('Could not initialize export canvas.');
   if (audioGraph) {
     await audioGraph.resumeIfNeeded();
     audioGraph.setImproveEnabled(improveAudio, noiseStrength);
   }
-  await document.fonts.ready;
+  await loadCaptionFonts(captions, styleConfig);
   if (playbackInterrupted()) throw new Error('Video export stopped because the clip was closed or changed.');
 
   const maximumDimension = Math.max(width, height);
@@ -249,7 +274,6 @@ export async function exportBurnedInWebM(
   const effectiveEffect = resolveEffectiveEffect(styleConfig);
   const spotlightAuto = styleConfig.spotlightAuto ?? true;
   const pageLayout = styleConfig.pageLayout ?? 'replace';
-  const useDifference = styleConfig.blendMode === 'difference';
   const containerSpec = getCaptionContainerSpec(styleConfig.style, effectiveEffect, styleConfig.accentColor);
   const safeWidth = canvas.width * CAPTION_LAYOUT.safeWidth;
   const placement = getCaptionPlacement(styleConfig);
@@ -278,12 +302,13 @@ export async function exportBurnedInWebM(
     const scale = Math.max(canvas.width / vw, canvas.height / vh);
     const w = vw * scale;
     const h = vh * scale;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(source, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    videoContext.fillStyle = '#000';
+    videoContext.fillRect(0, 0, canvas.width, canvas.height);
+    videoContext.drawImage(source, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
     const outlines: { transform: DOMMatrix; font: string; px: number; opacity: number; text: string }[] = [];
 
     if (cue) {
+      if (captionLayer) ctx.clearRect(0, 0, width, height);
       const block = getCaptionBlockMotion(styleConfig.style, cue, currentTime, spotlightAuto);
       const fontPx = styleConfig.fontSize * block.fontScale * canvas.width / 340;
       const backdropPadX = containerSpec.hasFullLineBackdrop ? fontPx * CAPTION_LAYOUT.backdropPaddingX : 0;
@@ -320,7 +345,6 @@ export async function exportBurnedInWebM(
       if (previousText) {
         ctx.save();
         ctx.globalAlpha = 0.6;
-        if (useDifference) ctx.globalCompositeOperation = 'difference';
         ctx.font = `600 ${fontPx * 0.76}px "Manrope", system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillStyle = '#ffffff';
@@ -381,7 +405,6 @@ export async function exportBurnedInWebM(
           ctx.rotate((spec.rotateDeg * Math.PI) / 180);
           ctx.scale(spec.scale, spec.scale);
           ctx.globalAlpha = spec.opacity;
-          if (useDifference) ctx.globalCompositeOperation = 'difference';
           ctx.font = `${spec.fontStyle} ${spec.fontWeight} ${px}px ${spec.fontCss}`;
           ctx.textAlign = 'center';
           if (foreground) {
@@ -392,98 +415,35 @@ export async function exportBurnedInWebM(
             const backgroundWidth = ctx.measureText(spec.displayText).width + padding * 2;
             ctx.fillStyle = spec.backgroundColor;
             ctx.beginPath();
-            ctx.roundRect(-backgroundWidth / 2, -px * 0.61, backgroundWidth, px * 1.22, px * (spec.borderRadiusEm ?? 0.22));
+            ctx.roundRect(-backgroundWidth / 2, -px * 0.635, backgroundWidth, px * 1.27, px * (spec.borderRadiusEm ?? 0.22));
             ctx.fill();
           }
 
-          ctx.shadowColor = 'transparent';
-          ctx.shadowBlur = 0;
-          ctx.shadowOffsetX = 0;
-          ctx.shadowOffsetY = 0;
-
-          if (spec.glitchColorShift && spec.glitchDxPx) {
-            ctx.fillStyle = 'rgba(255, 45, 85, 0.72)';
-            ctx.fillText(spec.displayText, -spec.glitchDxPx, 0);
-            ctx.fillStyle = 'rgba(34, 211, 238, 0.72)';
-            ctx.fillText(spec.displayText, spec.glitchDxPx, 0);
-          }
-
-          if (spec.shadowMode === 'soft') {
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-            ctx.shadowBlur = 7;
-            ctx.shadowOffsetX = 0;
-            ctx.shadowOffsetY = 2;
-          } else if (spec.shadowMode === 'outline') {
-            ctx.lineWidth = Math.max(2, px / 7);
-            ctx.strokeStyle = '#000000';
-            ctx.lineJoin = 'round';
-            ctx.strokeText(spec.displayText, 0, 0);
-          } else if (spec.shadowMode === 'heavy-outline') {
-            ctx.lineWidth = Math.max(2, px * 0.095);
-            ctx.strokeStyle = '#000000';
-            ctx.lineJoin = 'round';
-            ctx.strokeText(spec.displayText, 0, 0);
-          } else if (spec.shadowMode === 'glow') {
-            const scale = ctx.getTransform();
-            const visibleFont = px * Math.hypot(scale.a, scale.b);
-            ctx.fillStyle = color;
-            for (const shadow of getCaptionGlow(color)) {
-              ctx.shadowColor = shadow.color;
-              ctx.shadowBlur = visibleFont * shadow.blurEm;
-              ctx.shadowOffsetY = visibleFont * shadow.offsetEm;
-              ctx.fillText(spec.displayText, 0, 0);
-            }
-            ctx.shadowColor = 'transparent';
-          } else if (spec.shadowMode === 'neon') {
-            ctx.lineWidth = Math.max(2, px / 7);
-            ctx.strokeStyle = '#000000';
-            ctx.lineJoin = 'round';
-            ctx.strokeText(spec.displayText, 0, 0);
-            ctx.shadowColor = color;
-            ctx.shadowBlur = px * 0.55;
-            ctx.fillStyle = color;
-            ctx.fillText(spec.displayText, 0, 0);
-          }
-
-          if (spec.outlineColor) {
-            if (spec.color === 'transparent') {
-              ctx.shadowBlur = px * 0.04;
-              ctx.shadowOffsetY = px * 0.035;
-            }
-            ctx.lineWidth = px * (spec.outlineWidthEm ?? 0.1);
-            ctx.strokeStyle = spec.outlineColor;
-            ctx.lineJoin = 'round';
-            ctx.strokeText(spec.displayText, 0, 0);
-          }
-
-          ctx.fillStyle = color;
-          ctx.fillText(spec.displayText, 0, 0);
+          drawCaptionText(ctx, spec.displayText, px, color, getCaptionWordPaint(spec, color));
           ctx.restore();
         }
         rowTop += row.height * fontPx + lineGap;
       }
       ctx.restore();
+      if (captionLayer) {
+        videoContext.save();
+        videoContext.globalCompositeOperation = 'difference';
+        videoContext.drawImage(captionLayer, 0, 0);
+        videoContext.restore();
+      }
     }
 
     if (foreground && cue && foreground.mask.drawForeground(foreground.ctx, source, width, height)) {
-      ctx.drawImage(foreground.ctx.canvas, 0, 0);
+      videoContext.drawImage(foreground.ctx.canvas, 0, 0);
       for (const word of outlines) {
-        const { color, widthEm, shadow, shadowOffsetEm, shadowBlurEm } = CAPTION_DEPTH_OUTLINE;
-        const visibleFont = word.px * Math.hypot(word.transform.a, word.transform.b);
-        ctx.save();
-        ctx.setTransform(word.transform);
-        ctx.font = word.font;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.globalAlpha = word.opacity;
-        ctx.lineJoin = 'round';
-        ctx.lineWidth = word.px * widthEm;
-        ctx.strokeStyle = color;
-        ctx.shadowColor = shadow;
-        ctx.shadowOffsetY = visibleFont * shadowOffsetEm;
-        ctx.shadowBlur = visibleFont * shadowBlurEm;
-        ctx.strokeText(word.text, 0, 0);
-        ctx.restore();
+        videoContext.save();
+        videoContext.setTransform(word.transform);
+        videoContext.font = word.font;
+        videoContext.textAlign = 'center';
+        videoContext.textBaseline = 'middle';
+        videoContext.globalAlpha = word.opacity;
+        drawCaptionText(videoContext, word.text, word.px, 'transparent', CAPTION_DEPTH_OUTLINE);
+        videoContext.restore();
       }
     }
   };

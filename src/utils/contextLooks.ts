@@ -1,10 +1,11 @@
 import type { EmphasisRole } from '../../shared/captionEmphasis.ts';
 import type { CaptionFont, CaptionStyle, CuratedPresetPack, RevealMode, WordVisualSpec } from './captions.ts';
+import { getCaptionContrastInk } from './captionPaint.ts';
 
 export const CONTEXT_PRESET_PACKS: CuratedPresetPack[] = [
   {
     id: 'pack-focus-cut', label: 'Focus Cut', intent: 'context',
-    subtitle: 'Steady white glow with timed color on key words', sampleText: 'Find real value.',
+    subtitle: 'Steady white glow with key words colored from the first frame', sampleText: 'Find real value.',
     apply: { style: 'st-hormozi', fontFamily: 'manrope', position: 'pos-third', accentColor: '#ffe166', fontSize: 25, revealMode: 'spotlight', effect: 'none', wordsPerPage: '3', wordSpacing: 0.16 },
   },
   {
@@ -77,7 +78,7 @@ export function getContextWordSpec(
     fontCss: condensed ? '"Oswald", Impact, sans-serif' : fontCss,
     fontWeight: serif ? 700 : emphasis || style === 'st-hormozi' || style === 'st-behind-subject' ? 800 : 650,
     fontStyle: serif && emphasis ? 'italic' : 'normal',
-    color: hollow ? 'transparent' : marker ? '#111319' : ink,
+    color: hollow ? 'transparent' : marker ? getCaptionContrastInk(color) : ink,
     backgroundColor: marker ? color : null,
     borderRadiusEm: style === 'st-typewriter' ? 0.14 : 0.22,
     outlineColor: hollow ? ink : undefined,
