@@ -24,10 +24,12 @@ import {
   getActiveCaptionPage,
   getCaptionWordClock,
   getCaptionBlockMotion,
+  getCaptionEmphasis,
   getCaptionFit,
   getCaptionFrameFit,
   getCaptionFontStack,
   getCaptionPlacement,
+  getCaptionPresetStyle,
   getCaptionTimelineLayout,
   getDepthRowAppearance,
   getCaptionContainerSpec,
@@ -42,6 +44,7 @@ import {
   snapCueStartToTime,
   splitCaption,
   STYLE_PREVIEW_SAMPLE,
+  storeCaptionEmphasis,
   undoCaptionHistory,
 } from './captions';
 import { parseStudioDraft, serializeStudioDraft } from './draftStorage';
@@ -643,7 +646,7 @@ test('depth captions drift as a large, two-tone stack and hero motion follows a 
   const config = { ...DEFAULT_STYLE_CONFIG, style: 'st-behind-subject' as const };
   const { pages: [{ rows }] } = createCaptionLayout(cue, config, 20, measureCaptionTestText);
   assert.deepEqual(rows.map(row => row.words.map(({ word }) => word)), [['Captions'], ['behind', 'subjects']]);
-  assert.equal(getDepthRowAppearance(config.style, 1, '#e7fa69').color, '#e7fa69');
+  assert.equal(getDepthRowAppearance({ ...config, accentColor: '#e7fa69', revealMode: 'flash' }, 1).color, '#e7fa69');
   const start = getCaptionBlockMotion(config.style, cue, 0);
   const end = getCaptionBlockMotion(config.style, cue, 3);
   assert.ok(start.fontScale > 1.5);
@@ -655,6 +658,8 @@ test('depth captions drift as a large, two-tone stack and hero motion follows a 
   assert.ok(290 * heroFit.x * 1.48 <= 300 * 0.88 + 0.001);
   const depthFit = getCaptionFrameFit(config, 290, 91, 300, 534);
   assert.ok(290 * depthFit.x / 2 + 300 * 0.05 <= 300 * 0.44 + 0.001);
+  assert.equal(getCaptionPlacement({ ...config, position: 'pos-centre' }).followSubject, true);
+  assert.equal(getCaptionPlacement({ ...config, position: 'pos-centre', verticalPosition: 20 }).followSubject, undefined);
 });
 
 test('long cues turn into timed phrases of at most two rows, with a compact tail', () => {
@@ -666,6 +671,50 @@ test('long cues turn into timed phrases of at most two rows, with a compact tail
   ]);
   assert.ok(layout.pages.every(page => page.rows.length === 2));
   assert.equal(getActiveCaptionPage(layout, getActiveWordIndex(cue, 8.8)), layout.pages[1]);
+});
+
+test('context color follows an exact spoken occurrence and survives draft storage and splitting', () => {
+  const cue = {
+    id: 'context', start: 0, end: 3, text: 'Value means value.',
+    keyWords: storeCaptionEmphasis('Value means value.', [{ index: 2, role: 'positive' }]),
+    wordTiming: [
+      { text: 'Value', start: 0, end: 0.2 }, { text: 'means', start: 0.2, end: 0.7 },
+      { text: 'value.', start: 0.7, end: 1 },
+    ],
+  };
+  const looks = CURATED_PRESET_PACKS.filter(look => look.intent === 'context');
+  assert.equal(looks.length, 10);
+  const focus = getCaptionPresetStyle(looks[0]);
+  const layout = createCaptionLayout(cue, focus, 20, measureCaptionTestText);
+  assert.deepEqual([...layout.emphasis], [[2, 'positive']]);
+  const colorAt = (time: number, index: number) => {
+    const clock = getCaptionWordClock(cue, time);
+    return getWordVisualSpec({ ...focus, word: cue.text.split(' ')[index], wordIndex: index,
+      activeWordIndex: clock.index, wordElapsedSec: clock.elapsed, emphasisRole: layout.emphasis.get(index),
+    }).color;
+  };
+  assert.equal(colorAt(0.4, 0), '#ffffff');
+  assert.equal(colorAt(2, 2), '#ffffff');
+  assert.equal(colorAt(2.2, 2), '#a5efbf');
+  assert.equal(colorAt(2.2, 1), '#ffffff');
+
+  const draft = { projectTitle: 'Context', aspect: 'r916', language: 'en-US', loopClip: false,
+    styleConfig: focus, captions: [cue], updatedAt: 0 } as const;
+  const restored = parseStudioDraft(serializeStudioDraft({ ...draft, captions: [cue] }))!.captions[0];
+  assert.deepEqual(getCaptionEmphasis(restored), [{ index: 2, role: 'positive' }]);
+  const [first, second] = splitCaption(restored)!;
+  assert.deepEqual(getCaptionEmphasis(first), []);
+  assert.deepEqual(getCaptionEmphasis(second), [{ index: 0, role: 'positive' }]);
+  assert.deepEqual(getCaptionEmphasis(mergeCaptionWithNext([first, second], first.id)[0]), [{ index: 2, role: 'positive' }]);
+  const regrouped = regroupCaptionsSmart([first, second], '2');
+  assert.deepEqual(regrouped.flatMap(item => getCaptionEmphasis(item).map(mark => item.text.split(' ')[mark.index])), ['value.']);
+  assert.deepEqual(getCaptionEmphasis({ ...cue, text: 'New words here.' }, false), []);
+});
+
+test('local emphasis reads figures and nearby negation without coloring filler words', () => {
+  assert.deepEqual(getCaptionEmphasis({ text: 'Revenue rose 42%.' }), [{ index: 2, role: 'number' }]);
+  assert.deepEqual(getCaptionEmphasis({ text: 'There is no risk.' }), [{ index: 3, role: 'positive' }]);
+  assert.deepEqual(getCaptionEmphasis({ text: 'Uh, it was.' }), []);
 });
 
 test('stack uses one previous phrase and one current row, while pop follows source word timing', () => {

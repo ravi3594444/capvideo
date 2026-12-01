@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Bookmark, BookmarkPlus, Check, ChevronDown, Pause, Play, RotateCcw, SlidersHorizontal, Trash2, Waves, X } from 'lucide-react';
+import { ArrowUpRight, Bookmark, BookmarkPlus, Check, ChevronDown, Pause, Play, RotateCcw, SlidersHorizontal, Sparkles, Trash2, Waves, X } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -21,7 +21,9 @@ import {
   clampWordSpacing,
   CURATED_PRESET_PACKS,
   ENTRANCE_EFFECT_OPTIONS,
+  getCaptionPlacement,
   getCaptionPresetStyle,
+  getCaptionSpecimenTime,
   REVEAL_MODE_OPTIONS,
   STYLE_PREVIEW_SAMPLE,
   TEXT_HEIGHT,
@@ -35,6 +37,7 @@ import {
   type EntranceEffect,
   type StyleConfig,
 } from '../utils/captions';
+import { usesContextEmphasis } from '../utils/contextLooks';
 import type { CloudStylePreset } from '../lib/firestoreService';
 import { CaptionOverlay } from './CaptionOverlay';
 import './caption-looks.css';
@@ -46,6 +49,11 @@ interface StylePanelProps {
   sampleCue: CaptionCue | null;
   presets: CloudStylePreset[];
   signedIn: boolean;
+  analyzingEmphasis: boolean;
+  emphasisStatus: string;
+  canAnalyzeEmphasis: boolean;
+  aiEmphasisAvailable: boolean;
+  onAnalyzeEmphasis: () => void;
   onChange: (next: StyleConfig) => void;
   onPreviewChange: (next: StyleConfig | null, label?: string) => void;
   onViewOnVideo?: () => void;
@@ -58,6 +66,7 @@ type LookFilter = 'featured' | CuratedPresetPack['intent'];
 
 const LOOK_FILTERS: { id: LookFilter; label: string }[] = [
   { id: 'featured', label: 'Featured' },
+  { id: 'context', label: 'Context' },
   { id: 'clean', label: 'Clean' },
   { id: 'social', label: 'Social' },
   { id: 'expressive', label: 'Expressive' },
@@ -101,7 +110,7 @@ const EFFECT_DESCRIPTIONS: Record<EntranceEffect, string> = {
 
 function CaptionMotionPreview({ cue, config, playing }: { cue: CaptionCue; config: StyleConfig; playing: boolean }) {
   const duration = Math.max(0.2, cue.end - cue.start);
-  const [elapsed, setElapsed] = useState(() => playing ? 0.025 : duration * 0.55);
+  const [elapsed, setElapsed] = useState(() => playing ? 0.025 : getCaptionSpecimenTime(cue) - cue.start);
 
   useEffect(() => {
     if (!playing) return;
@@ -135,6 +144,11 @@ export function StylePanel({
   sampleCue,
   presets,
   signedIn,
+  analyzingEmphasis,
+  emphasisStatus,
+  canAnalyzeEmphasis,
+  aiEmphasisAvailable,
+  onAnalyzeEmphasis,
   onChange,
   onPreviewChange,
   onViewOnVideo,
@@ -147,16 +161,19 @@ export function StylePanel({
   const [presetMsg, setPresetMsg] = useState('');
   const [animating, setAnimating] = useState(() => !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const [replayKey, setReplayKey] = useState(0);
-  const [filter, setFilter] = useState<LookFilter>('featured');
+  const [filter, setFilter] = useState<LookFilter>(() => findMatchingLook(styleConfig)?.intent === 'context' ? 'context' : 'featured');
   const [showPreview, setShowPreview] = useState(false);
   const previewToggleRef = useRef<HTMLButtonElement>(null);
 
   const displayedConfig = previewConfig ?? styleConfig;
   const textHeight = clampTextHeight(displayedConfig.textHeight);
   const customPosition = clampVerticalPosition(displayedConfig.verticalPosition);
-  const presetPosition = displayedConfig.position === 'pos-centre' ? 50 : displayedConfig.position === 'pos-third' ? 75 : 100;
+  const depthStyle = displayedConfig.style === 'st-behind-subject';
+  const presetPlacement = getCaptionPlacement({ ...displayedConfig, verticalPosition: undefined });
+  const presetPosition = Math.round((presetPlacement.anchor - 0.06) / 0.88 * 100);
   const effectiveReveal = REVEAL_MODE_OPTIONS.find((option) => option.id === resolveEffectiveReveal(displayedConfig)) ?? REVEAL_MODE_OPTIONS[0];
   const effectiveEffect = ENTRANCE_EFFECT_OPTIONS.find((option) => option.id === resolveEffectiveEffect(displayedConfig)) ?? ENTRANCE_EFFECT_OPTIONS[0];
+  const showEmphasis = filter === 'context' || usesContextEmphasis(displayedConfig.style, effectiveReveal.id);
   const appliedStyle = CAPTION_STYLE_CATALOG.find((option) => option.id === styleConfig.style) ?? CAPTION_STYLE_CATALOG[0];
   const appliedLook = findMatchingLook(styleConfig);
   const selectedLook = previewConfig ? findMatchingLook(previewConfig) : appliedLook;
@@ -268,6 +285,17 @@ export function StylePanel({
         ))}
       </div>
 
+      {showEmphasis && (
+        <div className="caption-look-emphasis">
+          <button type="button" className="caption-look-preview-toggle" disabled={!canAnalyzeEmphasis || analyzingEmphasis} onClick={onAnalyzeEmphasis}>
+            <Sparkles size={14} aria-hidden="true" /> {analyzingEmphasis ? 'Analyzing…' : 'Analyze emphasis'}
+          </button>
+          <p role="status">{emphasisStatus || (!canAnalyzeEmphasis ? 'Add captions to find key words.'
+            : aiEmphasisAvailable ? 'Uses surrounding lines to find key moments.'
+              : signedIn ? 'Local word selection is available.' : 'Local word selection. Sign in for AI context.')}</p>
+        </div>
+      )}
+
       <div className="caption-look-grid" role="group" aria-label="Caption looks">
         {visibleLooks.map(({ look, cue, config }) => {
           const selected = selectedLook?.id === look.id;
@@ -285,7 +313,7 @@ export function StylePanel({
               }}
             >
               <span className="caption-look-specimen" aria-hidden="true">
-                <CaptionOverlay cue={cue} currentTime={1.04} config={config} />
+                <CaptionOverlay cue={cue} currentTime={look.intent === 'context' ? getCaptionSpecimenTime(cue) : 1.04} config={config} />
                 <span className="caption-look-indicator">
                   {isApplied ? <Check size={12} /> : <Play size={10} />}
                 </span>
@@ -418,7 +446,7 @@ export function StylePanel({
                         : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    {opt.label === 'Lower third' ? 'Lower' : opt.label}
+                    {depthStyle && opt.value === 'pos-centre' ? 'Follow subject' : opt.label === 'Lower third' ? 'Lower' : opt.label}
                   </button>
                 ))}
               </div>
@@ -524,7 +552,9 @@ export function StylePanel({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-1 text-xs font-semibold">
                 <Label htmlFor="caption-vertical-position">Vertical position</Label>
-                <span className="font-mono text-muted-foreground tabular-nums">{customPosition ?? presetPosition}%</span>
+                <span className="font-mono text-muted-foreground tabular-nums">
+                  {presetPlacement.followSubject && customPosition === undefined ? 'Auto' : `${customPosition ?? presetPosition}%`}
+                </span>
               </div>
               <Slider
                 id="caption-vertical-position"
