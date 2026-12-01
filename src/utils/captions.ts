@@ -714,18 +714,6 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   },
 ];
 
-export const CAPTION_STYLE_LIBRARY = [
-  'pack-focus-cut', 'pack-broadcast', 'pack-depth-headline', 'pack-marker-line',
-  'pack-editorial-accent', 'pack-white-label', 'pack-signal-highlight', 'pack-pop-word',
-].flatMap(id => CURATED_PRESET_PACKS.filter(pack => pack.id === id));
-
-export const CAPTION_LIBRARY_FILTERS = [
-  { id: 'all', label: 'All styles' },
-  { id: 'context', label: 'Context' },
-  { id: 'clean', label: 'Clean' },
-  { id: 'social', label: 'Motion' },
-] as const;
-
 export function getCaptionPresetStyle(preset: CuratedPresetPack, textHeight?: number): StyleConfig {
   return { ...DEFAULT_STYLE_CONFIG, textHeight, ...preset.apply };
 }
