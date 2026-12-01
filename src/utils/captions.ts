@@ -1,3 +1,6 @@
+import { getCaptionWords, validateEmphasis, type CaptionEmphasis, type EmphasisRole } from '../../shared/captionEmphasis.ts';
+import { CONTEXT_PRESET_PACKS, getContextWordSpec, usesContextEmphasis } from './contextLooks.ts';
+
 export type AspectRatio = 'r916' | 'r11' | 'r169';
 export type CaptionStyle =
   | 'st-minimal'
@@ -86,13 +89,17 @@ export function clampVerticalPosition(value: unknown): number | undefined {
     : undefined;
 }
 
-export function getCaptionPlacement(config: Pick<StyleConfig, 'position' | 'verticalPosition'>) {
+export function getCaptionPlacement(config: Pick<StyleConfig, 'position' | 'verticalPosition'> & Partial<Pick<StyleConfig, 'style'>>) {
   const verticalPosition = clampVerticalPosition(config.verticalPosition);
   if (verticalPosition !== undefined) {
     const origin = verticalPosition / 100;
     return { anchor: 0.06 + 0.88 * origin, origin, safeHeight: 0.88 };
   }
-  if (config.position === 'pos-centre') return { anchor: 0.5, origin: 0.5, safeHeight: 0.92 };
+  if (config.position === 'pos-centre') {
+    return config.style === 'st-behind-subject'
+      ? { anchor: 0.32, origin: 0.5, safeHeight: 0.52, followSubject: true }
+      : { anchor: 0.5, origin: 0.5, safeHeight: 0.92 };
+  }
   if (config.position === 'pos-third') return { anchor: 0.74, origin: 1, safeHeight: 0.72 };
   return { anchor: 0.94, origin: 1, safeHeight: 0.92 };
 }
@@ -362,7 +369,7 @@ export const CAPTION_STYLE_CATALOG: CaptionStyleMeta[] = [
   },
 ];
 
-export type PresetIntent = 'clean' | 'social' | 'expressive';
+export type PresetIntent = 'clean' | 'social' | 'expressive' | 'context';
 
 export interface CuratedPresetPack {
   id: string;
@@ -375,6 +382,7 @@ export interface CuratedPresetPack {
 }
 
 export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
+  ...CONTEXT_PRESET_PACKS,
   {
     id: 'pack-broadcast',
     label: 'Broadcast',
@@ -747,14 +755,10 @@ export function getCaptionBlockMotion(
     return { fontScale: 1.95, blockScale: 1, shift: DEPTH_DRIFT * (1 - 2 * cueProgress) };
   }
 
-  const words = cue.text.trim().split(/\s+/);
-  const keys = getCaptionSpotlightWords(cue, spotlightAuto);
-  const beat = words.findIndex(word => keys.includes(normalizeToken(word)));
-  if (beat < 0) return { fontScale: 1.2, blockScale: 1, shift: 0 };
-
+  const words = getCaptionWords(cue.text);
   const clock = getCaptionWordClock(cue, time, words);
   const progress = Math.min(1, Math.max(0, clock.elapsed) / Math.max(0.12, Math.min(0.36, clock.duration)));
-  const punch = clock.index === beat ? Math.sin(Math.PI * progress) : 0;
+  const punch = getCaptionEmphasis(cue, spotlightAuto).some(pick => pick.index === clock.index) ? Math.sin(Math.PI * progress) : 0;
   return { fontScale: 1.2, blockScale: 1 + HERO_PUNCH * punch, shift: 0 };
 }
 
@@ -806,17 +810,14 @@ export function getCaptionHeadlineIndex(
   cue: CaptionCue, words: string[], style: CaptionStyle, effect: EntranceEffect, spotlightAuto = true
 ): number {
   if (!usesHeadlineLayout(style, effect)) return -1;
-  const preferred = getCaptionSpotlightWords(cue, spotlightAuto);
-  for (const key of preferred) {
-    const index = words.findIndex(word => normalizeToken(word) === key);
-    if (index >= 0) return index;
-  }
-  return -1;
+  return getCaptionEmphasis(cue, spotlightAuto, words)[0]?.index ?? -1;
 }
 
-export function getDepthRowAppearance(style: CaptionStyle, row: number, accentColor: string) {
-  if (style !== 'st-behind-subject') return { scale: 1, color: undefined };
-  return row % 2 === 1 ? { scale: 0.78, color: accentColor } : { scale: 1, color: '#ffffff' };
+export function getDepthRowAppearance(config: StyleConfig, row: number) {
+  if (config.style !== 'st-behind-subject') return { scale: 1, color: undefined };
+  const scale = row === 0 ? 1 : 0.78;
+  const color = config.revealMode === 'spotlight' ? undefined : row === 0 ? '#ffffff' : config.accentColor;
+  return { scale, color };
 }
 
 // =====================================================================
@@ -880,30 +881,113 @@ export function extractAutoKeyWords(text: string): string[] {
   return [...scores].sort((first, second) => second[1] - first[1]).slice(0, limit).map(([word]) => word);
 }
 
+const POSITIVE_WORDS = new Set([
+  'win', 'wins', 'won', 'gain', 'gains', 'grew', 'growth', 'improved', 'saved', 'earned', 'success', 'succeeded',
+  'love', 'great', 'better', 'best', 'proud', 'joy', 'thanks', 'freedom', 'confidence', 'jeet', 'khushi', 'जीत', 'खुशी',
+]);
+const CAUTION_WORDS = new Set([
+  ...NEGATIVE_WORDS, 'careful', 'warning', 'risk', 'danger', 'loss', 'missed', 'late', 'beware', 'galti', 'khatra', 'गलती', 'खतरा',
+]);
+const NEGATION_WORDS = new Set(['no', 'not', 'without', 'nahi', 'nahin', 'नहीं']);
+
+function localEmphasisRole(word: string, previousWord?: string): EmphasisRole {
+  if (isNumericToken(word) || /^[\p{Sc}]?\p{N}[\p{N}.,]*(?:%|\p{Sc})?$/u.test(word)) return 'number';
+  if (CAUTION_WORDS.has(word)) return previousWord && NEGATION_WORDS.has(previousWord) ? 'positive' : 'caution';
+  if (POSITIVE_WORDS.has(word)) return previousWord && NEGATION_WORDS.has(previousWord) ? 'caution' : 'positive';
+  return 'key';
+}
+
+export function suggestCaptionEmphasis(text: string, words = getCaptionWords(text)): CaptionEmphasis[] {
+  const normalized = words.map(normalizeToken);
+  const preferred = extractAutoKeyWords(text);
+  const candidates = normalized.map((word, index) => ({ index, role: localEmphasisRole(word, normalized[index - 1]), word }));
+  const semantic = candidates.filter(({ role }) => role !== 'key')
+    .sort((a, b) => Number(b.role === 'number') - Number(a.role === 'number'));
+  const selections = semantic.length ? semantic : preferred.flatMap(word => {
+    const match = candidates.find(candidate => candidate.word === word);
+    return match ? [match] : [];
+  });
+  const limit = words.length > 4 || (semantic.some(pick => pick.role === 'number') && semantic.some(pick => pick.role !== 'number'))
+    || normalized.some(word => COMPARISON_WORDS.has(word)) ? 2 : 1;
+  return selections.slice(0, limit).sort((a, b) => a.index - b.index).map(({ index, role }) => ({ index, role }));
+}
+
+// Keep indexed emphasis in the existing saved keyword list. Older drafts and Firestore
+// documents still accept plain keywords. The transcript fingerprint invalidates indices on text edits.
+const EMPHASIS_STORAGE_PREFIX = '@emphasis-v1:';
+const STORED_EMPHASIS_LIMIT = 39;
+
+function emphasisFingerprint(words: string[]) {
+  let hash = 2166136261;
+  for (const character of words.map(normalizeToken).join('\u0000')) {
+    hash = Math.imul(hash ^ (character.codePointAt(0) ?? 0), 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export function storeCaptionEmphasis(text: string, picks: CaptionEmphasis[]): string[] {
+  const words = getCaptionWords(text);
+  return [EMPHASIS_STORAGE_PREFIX + emphasisFingerprint(words), ...validateEmphasis(picks, words, false, STORED_EMPHASIS_LIMIT)
+    .map(({ index, role }) => `${index}:${role}`)];
+}
+
+function readCaptionEmphasis(keys: string[] | undefined, words: string[]): CaptionEmphasis[] | undefined {
+  if (keys?.[0] !== EMPHASIS_STORAGE_PREFIX + emphasisFingerprint(words)) return undefined;
+  return validateEmphasis(keys.slice(1).map(key => {
+    const [index, role] = key.split(':');
+    return { index: Number(index), role };
+  }), words, false, STORED_EMPHASIS_LIMIT);
+}
+
+export function getCaptionEmphasis(cue: Pick<CaptionCue, 'text' | 'keyWords'>, spotlightAuto = true, words = getCaptionWords(cue.text)): CaptionEmphasis[] {
+  if (Array.isArray(cue.keyWords) && !cue.keyWords[0]?.startsWith(EMPHASIS_STORAGE_PREFIX)) {
+    const keys = new Set(cue.keyWords.map(normalizeToken).filter(Boolean));
+    return words.flatMap((word, index) => keys.has(normalizeToken(word))
+      ? [{ index, role: localEmphasisRole(normalizeToken(word), normalizeToken(words[index - 1] ?? '')) }]
+      : []);
+  }
+  return readCaptionEmphasis(cue.keyWords, words) ?? (spotlightAuto ? suggestCaptionEmphasis(cue.text, words) : []);
+}
+
 export function getCaptionSpotlightWords(cue: Pick<CaptionCue, 'text' | 'keyWords'>, spotlightAuto = true): string[] {
-  if (Array.isArray(cue.keyWords)) return cue.keyWords.map(normalizeToken).filter(Boolean);
-  return spotlightAuto ? extractAutoKeyWords(cue.text) : [];
+  const words = getCaptionWords(cue.text);
+  return [...new Set(getCaptionEmphasis(cue, spotlightAuto, words).map(({ index }) => normalizeToken(words[index])))];
 }
 
 export function isWordSpotlightKey(
   rawWord: string,
   cue: Pick<CaptionCue, 'text' | 'keyWords'>,
-  spotlightAuto = true
+  spotlightAuto = true,
+  wordIndex?: number,
 ): boolean {
+  if (wordIndex !== undefined) return getCaptionEmphasis(cue, spotlightAuto).some(pick => pick.index === wordIndex);
   const word = normalizeToken(rawWord);
   return Boolean(word && getCaptionSpotlightWords(cue, spotlightAuto).includes(word));
 }
 
-export function toggleCueKeyWord(cue: CaptionCue, rawWord: string, spotlightAuto = true): CaptionCue {
+export function toggleCueKeyWord(cue: CaptionCue, rawWord: string, spotlightAuto = true, wordIndex?: number): CaptionCue {
   const norm = normalizeToken(rawWord);
   if (!norm) return cue;
-  const base = getCaptionSpotlightWords(cue, spotlightAuto);
-  const exists = base.includes(norm);
-  const next = exists ? base.filter((w) => w !== norm) : [...base, norm];
-  return {
-    ...cue,
-    keyWords: next,
-  };
+  if (wordIndex === undefined) {
+    const base = getCaptionSpotlightWords(cue, spotlightAuto);
+    return { ...cue, keyWords: base.includes(norm) ? base.filter(word => word !== norm) : [...base, norm] };
+  }
+  const words = getCaptionWords(cue.text);
+  const picks = getCaptionEmphasis(cue, spotlightAuto, words);
+  const next = picks.some(pick => pick.index === wordIndex) ? picks.filter(pick => pick.index !== wordIndex)
+    : [...picks, { index: wordIndex, role: localEmphasisRole(norm, normalizeToken(words[wordIndex - 1] ?? '')) }];
+  return { ...cue, keyWords: storeCaptionEmphasis(cue.text, next) };
+}
+
+export function getCaptionSpecimenTime(cue: CaptionCue): number {
+  const words = getCaptionWords(cue.text);
+  const pick = getCaptionEmphasis(cue, true, words).at(-1);
+  if (pick) {
+    const timed = getTimedCaptionWords(cue, words)?.[pick.index];
+    if (timed) return timed.start + (timed.end - timed.start) * 0.35;
+    return cue.start + (pick.index + 0.35) / words.length * (cue.end - cue.start);
+  }
+  return cue.start + (cue.end - cue.start) * 0.55;
 }
 
 // =====================================================================
@@ -972,17 +1056,20 @@ function attachWordTiming(cue: CaptionCue, tokens: WordTokenTimed[]): CaptionCue
   })) };
 }
 
-export function cuesToTimedTokens(cues: CaptionCue[]): WordTokenTimed[] {
-  return cues.slice().sort((a, b) => a.start - b.start).flatMap(cue => {
-    const words = cue.text.trim().split(/\s+/).filter(Boolean);
-    const per = Math.max(0.2, cue.end - cue.start) / Math.max(1, words.length);
-    return getTimedCaptionWords(cue, words) ?? words.map((text, i) => ({
-      text,
-      start: Math.round((cue.start + i * per) * 100) / 100,
-      end: Math.round((cue.start + (i + 1) * per) * 100) / 100,
-    }));
-  });
+function cueToTimedTokens(cue: CaptionCue, words = getCaptionWords(cue.text)): WordTokenTimed[] {
+  const per = Math.max(0.2, cue.end - cue.start) / Math.max(1, words.length);
+  return getTimedCaptionWords(cue, words) ?? words.map((text, i) => ({
+    text,
+    start: Math.round((cue.start + i * per) * 100) / 100,
+    end: Math.round((cue.start + (i + 1) * per) * 100) / 100,
+  }));
 }
+
+export function cuesToTimedTokens(cues: CaptionCue[]): WordTokenTimed[] {
+  return cues.slice().sort((a, b) => a.start - b.start).flatMap(cue => cueToTimedTokens(cue));
+}
+
+type WordWithEmphasis = WordTokenTimed & { emphasis?: EmphasisRole | null };
 
 /**
  * Smart line-breaking & pause-aware hold engine inspired by VideoCaptions.ai:
@@ -999,14 +1086,22 @@ export function regroupCaptionsSmart(
   wordsPerPage: WordsPerPage = 'auto',
   pauseHoldSec = 0.8
 ): CaptionCue[] {
-  const tokens = cuesToTimedTokens(cues);
+  const tokens: WordWithEmphasis[] = cues.slice().sort((a, b) => a.start - b.start).flatMap(cue => {
+    const words = getCaptionWords(cue.text);
+    const timed = cueToTimedTokens(cue, words);
+    const indexed = readCaptionEmphasis(cue.keyWords, words);
+    const legacy = cue.keyWords && !cue.keyWords[0]?.startsWith(EMPHASIS_STORAGE_PREFIX);
+    if (!indexed && !legacy) return timed;
+    const picks = new Map((indexed ?? getCaptionEmphasis(cue, false, words)).map(({ index, role }) => [index, role]));
+    return timed.map((word, index) => ({ ...word, emphasis: picks.get(index) ?? null }));
+  });
   if (tokens.length === 0) return [];
 
   const targetMax =
     wordsPerPage === '2' ? 2 : wordsPerPage === '3' ? 3 : wordsPerPage === '4' ? 4 : 4;
   const preserveTiming = cues.some(cue => cue.wordTiming);
-  const groups: WordTokenTimed[][] = [];
-  let buf: WordTokenTimed[] = [];
+  const groups: WordWithEmphasis[][] = [];
+  let buf: WordWithEmphasis[] = [];
 
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
@@ -1070,7 +1165,12 @@ export function regroupCaptionsSmart(
     const maxAllowedEnd = nextStart - 0.04;
     const heldEnd = Math.min(maxAllowedEnd, rawEnd + Math.max(0, pauseHoldSec));
     const end = Math.round(Math.max(start + 0.25, Math.max(rawEnd, heldEnd)) * 100) / 100;
-    const cue = { id: createCueId(idx), start, end, text: g.map(t => t.text).join(' ') };
+    const cue: CaptionCue = { id: createCueId(idx), start, end, text: g.map(t => t.text).join(' ') };
+    if (g.some(word => word.emphasis !== undefined)) {
+      const picks = g.flatMap(({ emphasis: role }, index) => role ? [{ index, role }] : []);
+      const automatic = suggestCaptionEmphasis(cue.text).filter(({ index }) => g[index].emphasis === undefined);
+      cue.keyWords = storeCaptionEmphasis(cue.text, [...picks, ...automatic]);
+    }
     return preserveTiming ? attachWordTiming(cue, g) : cue;
   });
 }
@@ -1098,6 +1198,7 @@ export interface WordVisualSpec {
   isSpotlightKey?: boolean;
   isHidden?: boolean;
   outlineColor?: string;
+  outlineWidthEm?: number;
   borderRadiusEm?: number;
 }
 
@@ -1133,6 +1234,7 @@ export function getWordVisualSpec(opts: {
   wordElapsedSec?: number;
   wordDurationSec?: number;
   isSpotlightKey?: boolean;
+  emphasisRole?: EmphasisRole;
   isHeadlineWord?: boolean;
   isNegative?: boolean;
   currentTimeSec?: number;
@@ -1151,6 +1253,7 @@ export function getWordVisualSpec(opts: {
     wordElapsedSec,
     wordDurationSec = 0.3,
     isSpotlightKey = false,
+    emphasisRole,
     isHeadlineWord = false,
     isNegative = false,
     currentTimeSec = 0,
@@ -1474,7 +1577,11 @@ export function getWordVisualSpec(opts: {
   const energetic = effect === 'scaleUp' || effect === 'bounce';
 
   // Axis 1: Reveal Mode behavior
-  if (effectiveReveal === 'pop') {
+  const contextual = usesContextEmphasis(style, effectiveReveal);
+  if (contextual) {
+    const spoken = isPast || (isOn && (wordElapsedSec ?? 0) >= 0);
+    spec = getContextWordSpec(style, fontFamily, baseFont, word, spoken ? emphasisRole : undefined, accentColor, isOn);
+  } else if (effectiveReveal === 'pop') {
     spec.isHidden = !isOn;
     if (isOn) {
       spec.scale = Math.max(spec.scale, 1.35);
@@ -1796,7 +1903,8 @@ export const CAPTION_LAYOUT = {
 export function getCaptionFrameFit(config: StyleConfig, contentWidth: number, contentHeight: number, frameWidth: number, frameHeight: number) {
   const scale = config.style === 'st-hero-moment' ? 1 + HERO_PUNCH : 1;
   const drift = config.style === 'st-behind-subject' ? 2 * DEPTH_DRIFT : 0;
-  const safeWidth = frameWidth * (CAPTION_LAYOUT.safeWidth - drift);
+  const contextDepth = config.style === 'st-behind-subject' && config.revealMode === 'spotlight';
+  const safeWidth = frameWidth * ((contextDepth ? 0.94 : CAPTION_LAYOUT.safeWidth) - drift);
   const safeHeight = frameHeight * getCaptionPlacement(config).safeHeight;
   const fit = getCaptionFit(contentWidth * scale, contentHeight * scale, safeWidth, safeHeight, clampTextHeight(config.textHeight) / 100);
   return { ...fit, previousWidth: Math.min(frameWidth * CAPTION_LAYOUT.safeWidth, safeWidth / Math.max(0.001, fit.x * scale)) };
@@ -1825,7 +1933,7 @@ interface CaptionLayoutPage {
 interface CaptionLayout {
   pages: CaptionLayoutPage[];
   headlineIndex: number;
-  keywords: string[];
+  emphasis: Map<number, EmphasisRole>;
 }
 
 // Size the unchanging slots around the full word and its active styling so
@@ -1836,11 +1944,11 @@ export function createCaptionLayout(
   safeWidthEm: number,
   measureText: (text: string, font: string) => number,
 ): CaptionLayout {
-  const words = cue.text.trim().split(/\s+/).filter(Boolean);
+  const words = getCaptionWords(cue.text);
   const revealMode = resolveEffectiveReveal(config);
   const effect = resolveEffectiveEffect(config);
   const spotlightAuto = config.spotlightAuto ?? true;
-  const keywords = getCaptionSpotlightWords(cue, spotlightAuto);
+  const emphasis = new Map(getCaptionEmphasis(cue, spotlightAuto, words).map(({ index, role }) => [index, role]));
   const headlineIndex = getCaptionHeadlineIndex(cue, words, config.style, effect, spotlightAuto);
   const slots = words.map((word, index) => {
     let width = 0;
@@ -1856,7 +1964,8 @@ export function createCaptionLayout(
         cueElapsedSec: 1,
         wordElapsedSec: 0.06,
         wordDurationSec: 0.24,
-        isSpotlightKey: keywords.includes(normalizeToken(word)),
+        isSpotlightKey: emphasis.has(index),
+        emphasisRole: emphasis.get(index),
         isHeadlineWord: index === headlineIndex,
       });
       const textWidth = measureText(spec.displayText, `${spec.fontStyle} ${spec.fontWeight} 100px ${spec.fontCss}`);
@@ -1874,12 +1983,13 @@ export function createCaptionLayout(
 
   const pageSize = revealMode === 'pop' ? 1 : Number(config.wordsPerPage) || 4;
   const isDepth = config.style === 'st-behind-subject';
+  const singleLineDepth = isDepth && revealMode === 'spotlight';
   const stack = config.pageLayout === 'stack';
   const gap = clampWordSpacing(config.wordSpacing);
   const backdrop = getCaptionContainerSpec(config.style, effect, config.accentColor).hasFullLineBackdrop;
   const availableWidth = safeWidthEm - (backdrop ? 2 * CAPTION_LAYOUT.backdropPaddingX : 0);
   const makeRow = (rowWords: CaptionLayoutWord[], rowIndex: number): CaptionLayoutRow => {
-    const { scale } = getDepthRowAppearance(config.style, rowIndex, config.accentColor);
+    const { scale } = getDepthRowAppearance(config, rowIndex);
     return {
       words: rowWords,
       width: (rowWords.reduce((sum, word) => sum + word.width, 0) + gap * (rowWords.length - 1)) * scale,
@@ -1898,7 +2008,7 @@ export function createCaptionLayout(
     const pageWords = slots.slice(firstWordIndex, firstWordIndex + size);
     const fullRow = makeRow(pageWords, 0);
     let rows = [fullRow];
-    if (!stack && pageWords.length > 1) {
+    if (!stack && !singleLineDepth && pageWords.length > 1) {
       if (isDepth && !Number(config.wordsPerPage)) {
         const split = Math.floor(pageWords.length / 2);
         rows = [makeRow(pageWords.slice(0, split), 0), makeRow(pageWords.slice(split), 1)];
@@ -1919,7 +2029,7 @@ export function createCaptionLayout(
     pages.push({ firstWordIndex, start: wordStart(firstWordIndex), end: wordStart(nextWordIndex), rows });
     firstWordIndex = nextWordIndex;
   }
-  return { pages, headlineIndex, keywords };
+  return { pages, headlineIndex, emphasis };
 }
 
 export function getActiveCaptionPage(layout: CaptionLayout, activeWordIndex: number): CaptionLayoutPage | undefined {
@@ -1972,19 +2082,23 @@ export function splitCaption(caption: CaptionCue): [CaptionCue, CaptionCue] | nu
   const tMid = Math.round((timed?.[mid]?.start ?? ((caption.start + caption.end) / 2)) * 100) / 100;
   const minimumSpan = Math.min(timed ? 0.01 : 0.2, (caption.end - caption.start) / 2);
   const splitTime = Math.max(caption.start + minimumSpan, Math.min(caption.end - minimumSpan, tMid));
+  const indexed = readCaptionEmphasis(caption.keyWords, words);
+  const firstText = words.slice(0, mid).join(' ');
+  const secondText = words.slice(mid).join(' ');
   const first: CaptionCue = {
     id: caption.id,
     start: caption.start,
     end: splitTime,
-    text: words.slice(0, mid).join(' '),
-    keyWords: caption.keyWords,
+    text: firstText,
+    keyWords: indexed ? storeCaptionEmphasis(firstText, indexed.filter(pick => pick.index < mid)) : caption.keyWords,
   };
   const second: CaptionCue = {
     id: createCueId(mid),
     start: splitTime,
     end: caption.end,
-    text: words.slice(mid).join(' '),
-    keyWords: caption.keyWords,
+    text: secondText,
+    keyWords: indexed ? storeCaptionEmphasis(secondText, indexed.filter(pick => pick.index >= mid)
+      .map(pick => ({ ...pick, index: pick.index - mid }))) : caption.keyWords,
   };
   return timed ? [attachWordTiming(first, timed.slice(0, mid)), attachWordTiming(second, timed.slice(mid))] : [first, second];
 }
@@ -2014,12 +2128,18 @@ export function mergeCaptionWithNext(captions: CaptionCue[], cueId: string): Cap
   if (idx < 0 || idx >= sorted.length - 1) return captions;
   const current = sorted[idx];
   const next = sorted[idx + 1];
-  const mergedKeys = Array.from(new Set([...(current.keyWords || []), ...(next.keyWords || [])]));
+  const currentWords = getCaptionWords(current.text);
+  const text = `${current.text.trim()} ${next.text.trim()}`.trim();
+  const hasIndexed = [current, next].some(cue => cue.keyWords?.[0]?.startsWith(EMPHASIS_STORAGE_PREFIX));
+  const mergedKeys = hasIndexed ? storeCaptionEmphasis(text, [
+    ...getCaptionEmphasis(current),
+    ...getCaptionEmphasis(next).map(pick => ({ ...pick, index: pick.index + currentWords.length })),
+  ]) : Array.from(new Set([...(current.keyWords || []), ...(next.keyWords || [])]));
   const merged: CaptionCue = {
     id: current.id,
     start: current.start,
     end: Math.max(current.end, next.end),
-    text: `${current.text.trim()} ${next.text.trim()}`.trim(),
+    text,
     ...(mergedKeys.length > 0 || (current.keyWords && next.keyWords) ? { keyWords: mergedKeys } : {}),
   };
   const cue = current.wordTiming || next.wordTiming ? attachWordTiming(merged, cuesToTimedTokens([current, next])) : merged;

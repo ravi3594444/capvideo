@@ -128,6 +128,16 @@ before(async () => {
       return new Response('fake audio', { headers: { 'Content-Type': 'audio/mpeg' } });
     }
     if (url.href === 'https://api.inceptionlabs.ai/v1/chat/completions') {
+      const { messages } = JSON.parse(String(init?.body));
+      if (messages[0].content.includes('Roles: key')) {
+        assert.deepEqual(JSON.parse(messages[1].content.split('\n')[1]), [['Value', 'is', 'value.'], ['It', 'cost', '$49.'], ['Do', 'it.'], ['Just', 'so.']]);
+        return Response.json({ choices: [{ message: { content: JSON.stringify([
+          [{ index: 2, word: 'value.', role: 'key' }, { index: 0, word: 'invented', role: 'caution' }],
+          [{ index: 2, word: '$49.', role: 'number' }],
+          [],
+          [{ index: 99, word: 'so.', role: 'positive' }],
+        ]) } }] });
+      }
       return Response.json({ choices: [{ message: { content: '["Hello."]' } }] });
     }
     throw new Error(`Unexpected test request to ${url.origin}${url.pathname}`);
@@ -167,6 +177,21 @@ test('advertises and serves configured AI routes with a Firebase ID token and no
     assert.deepEqual(call.slice(5, 7).map(Number), [100, 10]);
     assert(Number(call[7]) > 0 && Number(call[7]) <= 86400);
   }
+});
+
+test('transcript emphasis keeps exact occurrences and rejects invented tokens', async () => {
+  const token = await signIn();
+  const response = await post('captions/refine', token, {
+    action: 'emphasis', texts: ['Value is value.', 'It cost $49.', 'Do it.', 'Just so.'],
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { providerUsed: 'inception-mercury-3', emphasis: [
+    [{ index: 2, role: 'key' }], [{ index: 2, role: 'number' }], [], null,
+  ] });
+  const calls = providerCalls.length;
+  const invalid = await post('captions/refine', token, { action: 'emphasis', texts: ['x'.repeat(501)] });
+  assert.equal(invalid.status, 400);
+  assert.equal(providerCalls.length, calls);
 });
 
 test('rejects missing, forged, expired, wrong-project and unauthorized sign-ins before reserving quota', async () => {

@@ -29,6 +29,7 @@ import { Label } from '@/components/ui/label';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { aiHeaders } from './lib/aiAccess';
 import { TopNav, VIEW_HREFS, type AppView } from './components/TopNav';
 import { StudioGallery } from './components/StudioGallery';
 import { VideoStage } from './components/VideoStage';
@@ -56,6 +57,7 @@ import {
   type StyleConfig,
 } from './utils/captions';
 import { hasStudioDraftContent, loadRecentDrafts, saveLocalDraft, type StudioDraft } from './utils/draftStorage';
+import { analyzeCaptionEmphasis } from './utils/analyzeEmphasis';
 import { applyDocumentSeo, resolveView } from './utils/seo';
 import {
   createAudioCleanGraph,
@@ -264,6 +266,39 @@ function StudioApp() {
   const [cloudPresets, setCloudPresets] = useState<CloudStylePreset[]>([]);
   const [savingProject, setSavingProject] = useState(false);
   const [capabilities, setCapabilities] = useState<ServerCapabilities | null>(null);
+  const [analyzingEmphasis, setAnalyzingEmphasis] = useState(false);
+  const [emphasisStatus, setEmphasisStatus] = useState('');
+  const emphasisJob = useRef<AbortController | null>(null);
+  const hasCaptionText = captions.some(cue => cue.text.trim());
+  useEffect(() => () => emphasisJob.current?.abort(), []);
+
+  const handleAnalyzeEmphasis = async () => {
+    if (emphasisJob.current || !hasCaptionText) return;
+    const job = new AbortController();
+    emphasisJob.current = job;
+    const useAi = Boolean(capabilities?.inception && user);
+    setAnalyzingEmphasis(true);
+    setEmphasisStatus(useAi ? 'Reading your transcript…' : 'Finding key words…');
+    try {
+      const { keyed, analyzed } = await analyzeCaptionEmphasis(captions, job.signal, useAi ? () => aiHeaders() : undefined);
+      if (job.signal.aborted) return;
+      setCaptionHistory(history => commitCaptionHistory(history, history.present.map(cue => {
+        const result = keyed.get(cue.id);
+        if (!result || cue.text !== result.source.text || cue.keyWords?.join('\u0000') !== result.source.keyWords?.join('\u0000')) return cue;
+        return { ...cue, keyWords: result.keyWords };
+      })));
+      setEmphasisStatus(analyzed === keyed.size ? 'AI emphasis applied. Use Undo to revert.'
+        : analyzed > 0 ? 'AI and local emphasis applied. Use Undo to revert.'
+          : useAi ? 'AI was unavailable. Local emphasis applied.' : 'Local emphasis applied.');
+    } catch {
+      if (!job.signal.aborted) setEmphasisStatus('Could not analyze emphasis. Try again.');
+    } finally {
+      if (emphasisJob.current === job) {
+        emphasisJob.current = null;
+        setAnalyzingEmphasis(false);
+      }
+    }
+  };
 
   useEffect(() => {
     applyDocumentSeo(activeView);
@@ -684,6 +719,10 @@ function StudioApp() {
 
   const resetProjectMedia = () => {
     ++mediaLoadVersion.current;
+    emphasisJob.current?.abort();
+    emphasisJob.current = null;
+    setAnalyzingEmphasis(false);
+    setEmphasisStatus('');
     setLoadingSample(false);
     videoRef.current?.pause();
     voiceAudioRef.current?.pause();
@@ -958,6 +997,7 @@ function StudioApp() {
                       replaceOriginalAudio={replaceOriginalAudio}
                       editingCue={editingCue}
                       loadingSample={loadingSample}
+                      videoExporting={videoExporting}
                       onFileSelected={handleFileSelected}
                       onSrtFileDropped={(file) => void handleSrtFileDropped(file)}
                       onDropError={(msg) => toast.error(msg)}
@@ -1071,6 +1111,9 @@ function StudioApp() {
                       spotlightAuto={styleConfig.spotlightAuto ?? true}
                       captions={captions}
                       capabilities={capabilities}
+                      analyzingEmphasis={analyzingEmphasis}
+                      emphasisStatus={emphasisStatus}
+                      onAnalyzeEmphasis={() => void handleAnalyzeEmphasis()}
                       canUndo={canUndo}
                       canRedo={canRedo}
                       onUndo={handleUndo}
@@ -1096,6 +1139,11 @@ function StudioApp() {
                       previewConfig={previewStyleState?.config ?? null}
                       previewLabel={previewStyleState?.label ?? null}
                       sampleCue={stylePreviewCue}
+                      analyzingEmphasis={analyzingEmphasis}
+                      emphasisStatus={emphasisStatus}
+                      canAnalyzeEmphasis={hasCaptionText}
+                      aiEmphasisAvailable={Boolean(capabilities?.inception && user)}
+                      onAnalyzeEmphasis={() => void handleAnalyzeEmphasis()}
                       presets={cloudPresets}
                       signedIn={Boolean(user)}
                       onChange={(next) => {

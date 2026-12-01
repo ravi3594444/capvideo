@@ -2,7 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { ArrowDownRight, ArrowRight, FileVideo, FolderOpen, Pause, Play, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { findActiveCaption, findPreviousCaption, type StyleConfig } from '../utils/captions';
+import { findActiveCaption, findPreviousCaption, getCaptionSpecimenTime, type StyleConfig } from '../utils/captions';
 import type { StudioDraft } from '../utils/draftStorage';
 import { CaptionOverlay } from './CaptionOverlay';
 import { SubjectForeground } from './SubjectForeground';
@@ -10,6 +10,7 @@ import { galleryPreviewCues, galleryTemplates, type GalleryTemplate } from './ga
 
 const categories = [
   { id: 'all', label: 'All styles' },
+  { id: 'context', label: 'Context' },
   { id: 'simple', label: 'Clean' },
   { id: 'creator', label: 'Creator' },
   { id: 'font-switch', label: 'Kinetic' },
@@ -58,6 +59,7 @@ function GalleryTemplateCard({ template, selected, reducedMotion, onSelect }: {
   const cue = presetCue ?? (!reducedMotion && auditioning
     ? findActiveCaption(galleryPreviewCues, time) ?? galleryPreviewCues[0]
     : galleryPreviewCues[0]);
+  const previewTime = template.category === 'context' ? getCaptionSpecimenTime(cue) : stillPreviewTime;
   return (
     <button
       type="button"
@@ -71,7 +73,7 @@ function GalleryTemplateCard({ template, selected, reducedMotion, onSelect }: {
       onClick={onSelect}
     >
       <span className="gallery-template-art" aria-hidden="true">
-        <CaptionOverlay cue={cue} currentTime={!reducedMotion && auditioning ? time : stillPreviewTime} config={{ ...template.style, position: 'pos-centre' }} />
+        <CaptionOverlay cue={cue} currentTime={!reducedMotion && auditioning ? time : previewTime} config={{ ...template.style, position: 'pos-centre' }} />
       </span>
       <span className="gallery-template-info">
         <strong>{template.title}</strong>

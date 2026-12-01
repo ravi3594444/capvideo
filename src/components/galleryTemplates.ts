@@ -12,12 +12,13 @@ export interface GalleryTemplate {
   id: string;
   title: string;
   description: string;
-  category: CaptionStyleCategory | 'preset';
+  category: CaptionStyleCategory | 'preset' | 'context';
   style: StyleConfig;
   sampleText?: string;
 }
 
 const preferredLooks = [
+  'pack-focus-cut', 'pack-depth-headline', 'pack-editorial-accent',
   'pack-broadcast', 'pack-field-notes', 'pack-candy-wave', 'pack-type-remix',
   'pack-signal-highlight', 'pack-press-card', 'pack-heavy-outline',
   'pack-conversation', 'pack-spotlight', 'pack-marker-mix', 'pack-comic-beat',
@@ -46,7 +47,7 @@ export const galleryTemplates: GalleryTemplate[] = [
   ...CURATED_PRESET_PACKS.map((pack): GalleryTemplate => ({
     id: pack.id,
     title: pack.label,
-    category: 'preset',
+    category: pack.intent === 'context' ? 'context' : 'preset',
     description: pack.subtitle,
     style: getCaptionPresetStyle(pack),
     sampleText: pack.sampleText,

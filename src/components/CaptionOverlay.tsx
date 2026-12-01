@@ -13,12 +13,12 @@ import {
   getPreviousCaptionPage,
   getWordVisualSpec,
   isNegativeEmphasisWord,
-  normalizeToken,
   resolveEffectiveEffect,
   resolveEffectiveReveal,
   type CaptionCue,
   type StyleConfig,
 } from '../utils/captions';
+import { usesContextEmphasis } from '../utils/contextLooks';
 
 interface CaptionOverlayProps {
   cue: CaptionCue;
@@ -77,8 +77,10 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit }
   const clock = getCaptionWordClock(cue, currentTime);
   const page = layout && getActiveCaptionPage(layout.current, clock.index);
   const placement = getCaptionPlacement(config);
+  const top = `${placement.anchor * 100}%`;
   const effect = resolveEffectiveEffect(config);
   const revealMode = resolveEffectiveReveal(config);
+  const contextual = usesContextEmphasis(config.style, revealMode);
   const container = getCaptionContainerSpec(config.style, effect, config.accentColor);
   const previousText = layout && page && revealMode !== 'pop' && config.pageLayout === 'stack'
     ? getPreviousCaptionPage(layout.current, page, layout.previous)
@@ -105,9 +107,10 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit }
     <span
       ref={overlayRef}
       data-testid={onEdit ? 'caption-overlay' : undefined}
+      data-contextual={contextual || undefined}
       className={`cap-overlay ${config.position} ${config.style}`}
       style={{
-        top: `${placement.anchor * 100}%`,
+        top: placement.followSubject ? `var(--caption-depth-anchor, ${top})` : top,
         transform: `translateY(${-placement.origin * 100}%)`,
         fontSize,
         '--caption-fit-x': fit.x,
@@ -130,7 +133,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit }
             }}
           >
             {page.rows.map((row, rowIndex) => {
-              const depth = getDepthRowAppearance(config.style, rowIndex, config.accentColor);
+              const depth = getDepthRowAppearance(config, rowIndex);
               return (
                 <span
                   key={row.words[0].index}
@@ -149,12 +152,14 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit }
                       cueDurationSec: Math.max(0.2, page.end - page.start),
                       wordElapsedSec: clock.elapsed,
                       wordDurationSec: clock.duration,
-                      isSpotlightKey: layout.current.keywords.includes(normalizeToken(word)),
+                      isSpotlightKey: layout.current.emphasis.has(index),
+                      emphasisRole: layout.current.emphasis.get(index),
                       isHeadlineWord: index === layout.current.headlineIndex,
                       isNegative: isNegativeEmphasisWord(word),
                       currentTimeSec: currentTime,
                     });
                     let textShadow = spec.shadowMode === 'none' ? 'none' : undefined;
+                    if (contextual && spec.shadowMode === 'soft') textShadow = '0 .07em .22em #000d';
                     if (spec.shadowMode === 'neon') {
                       const color = depth.color ?? spec.color;
                       textShadow = `0 0 .18em ${color}, 0 0 .55em ${color}, 0 0 .08em #000`;
@@ -163,6 +168,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit }
                       const dx = spec.glitchDxPx;
                       textShadow = `${-dx}px 0 rgba(255,45,85,0.8), ${dx}px 0 rgba(34,211,238,0.8)`;
                     }
+                    const hollow = spec.color === 'transparent' && Boolean(spec.outlineColor);
 
                     return (
                       <span key={`${cue.id}_${index}`} className="cap-word-slot" style={{ width: `${width}em` }}>
@@ -182,12 +188,14 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit }
                               opacity: spec.opacity,
                               backgroundColor: spec.backgroundColor ?? undefined,
                               transform: `translateY(${spec.translateYEm}em) rotate(${spec.rotateDeg}deg) scale(${spec.scale})`,
-                              textShadow,
+                              textShadow: hollow ? 'none' : textShadow,
+                              filter: hollow ? 'drop-shadow(0 .035em .04em #000b)' : undefined,
                               borderRadius: spec.borderRadiusEm == null ? undefined : `${spec.borderRadiusEm}em`,
-                              WebkitTextStroke: spec.outlineColor ? `0.1em ${spec.outlineColor}` : undefined,
+                              WebkitTextStroke: spec.outlineColor ? `${spec.outlineWidthEm ?? 0.1}em ${spec.outlineColor}` : undefined,
                               paintOrder: spec.outlineColor ? 'stroke fill' : undefined,
                             }}
                             className={`w border-0 ${index === clock.index ? 'on' : ''}`}
+                            data-emphasis={contextual && spec.isSpotlightKey ? layout.current.emphasis.get(index) : undefined}
                           >
                             {spec.displayText}
                           </Word>

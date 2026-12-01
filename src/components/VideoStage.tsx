@@ -23,6 +23,7 @@ import {
   findActiveCaption,
   findPreviousCaption,
   formatSec,
+  getCaptionSpecimenTime,
   isWordSpotlightKey,
   STYLE_PREVIEW_SAMPLE,
   toggleCueKeyWord,
@@ -86,7 +87,7 @@ function VideoCaptionOverlay({ videoRef, videoUrl, captions, styleConfig, styleP
       <CaptionOverlay
         cue={cue}
         previousCue={styleConfig.pageLayout === 'stack' ? findPreviousCaption(captions, cue) : null}
-        currentTime={previewCue ? cue.start + (cue.end - cue.start) * 0.55 : time}
+        currentTime={previewCue ? getCaptionSpecimenTime(cue) : time}
         config={styleConfig}
         onEdit={cue === STYLE_PREVIEW_SAMPLE ? undefined : onSelectCueForEdit}
       />
@@ -119,6 +120,7 @@ interface VideoStageProps {
   replaceOriginalAudio: boolean;
   editingCue: CaptionCue | null;
   loadingSample: boolean;
+  videoExporting: boolean;
   draftToResume?: { title: string; onResume: () => void };
   onFileSelected: (file: File) => void;
   onSrtFileDropped: (file: File) => void;
@@ -161,6 +163,7 @@ export function VideoStage({
   replaceOriginalAudio,
   editingCue,
   loadingSample,
+  videoExporting,
   draftToResume,
   onFileSelected,
   onSrtFileDropped,
@@ -605,7 +608,7 @@ export function VideoStage({
                 onSelectCueForEdit={onSelectCueForEdit}
               />
             )}
-            {videoUrl && failedVideoUrl !== videoUrl && styleConfig.style === 'st-behind-subject' && (
+            {videoUrl && failedVideoUrl !== videoUrl && !videoExporting && styleConfig.style === 'st-behind-subject' && (
               <SubjectForeground videoRef={videoRef} source={videoUrl} />
             )}
           </div>
@@ -650,13 +653,13 @@ export function VideoStage({
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {editingWords.map((w, wi) => {
-                    const marked = isWordSpotlightKey(w, draftCue, spotlightAuto);
+                    const marked = isWordSpotlightKey(w, draftCue, spotlightAuto, wi);
                     return (
                       <button
                         key={`${draftCue.id}_modal_${wi}`}
                         type="button"
                         aria-pressed={marked}
-                        onClick={() => setDraftKeyWords(toggleCueKeyWord(draftCue, w, spotlightAuto).keyWords)}
+                        onClick={() => setDraftKeyWords(toggleCueKeyWord(draftCue, w, spotlightAuto, wi).keyWords)}
                         className={`px-2 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
                           marked
                             ? 'bg-primary text-primary-foreground border-primary'

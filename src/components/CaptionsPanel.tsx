@@ -50,7 +50,6 @@ import {
   createCueId,
   createNextCue,
   createSampleCaptions,
-  extractAutoKeyWords,
   findActiveCaption,
   formatSec,
   isWordSpotlightKey,
@@ -93,6 +92,9 @@ interface CaptionsPanelProps {
   spotlightAuto: boolean;
   captions: CaptionCue[];
   capabilities: ServerCapabilities | null;
+  analyzingEmphasis: boolean;
+  emphasisStatus: string;
+  onAnalyzeEmphasis: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -141,6 +143,9 @@ export function CaptionsPanel({
   spotlightAuto,
   captions,
   capabilities,
+  analyzingEmphasis,
+  emphasisStatus,
+  onAnalyzeEmphasis,
   canUndo,
   canRedo,
   onUndo,
@@ -157,7 +162,6 @@ export function CaptionsPanel({
   const { user, signInWithGoogle } = useAuth();
   const [generating, setGenerating] = useState(false);
   const [polishing, setPolishing] = useState(false);
-  const [pickingKeywords, setPickingKeywords] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [missingEnv, setMissingEnv] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
@@ -343,56 +347,6 @@ export function CaptionsPanel({
     } finally {
       setPolishing(false);
     }
-  };
-
-  const handleAutoPickSpotlightKeywords = async () => {
-    const valid = captions.some((c) => c.text.trim().length > 0);
-    if (!valid) {
-      setStatusMsg('Add or generate captions first to pick Spotlight key words.');
-      return;
-    }
-
-    setPickingKeywords(true);
-    try {
-      if (capabilities?.inception && user) {
-        const headers = await aiHeaders();
-        const res = await fetch('/api/captions/refine', {
-          method: 'POST',
-          headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            texts: captions.map((c) => c.text),
-            action: 'keywords',
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.keyWordsList)) {
-            onCaptionsChange(
-              captions.map((c, idx) => ({
-                ...c,
-                keyWords: Array.isArray(data.keyWordsList[idx]) && data.keyWordsList[idx].length > 0
-                  ? data.keyWordsList[idx]
-                  : extractAutoKeyWords(c.text),
-              }))
-            );
-            setStatusMsg('Updated Spotlight words in every caption.');
-            return;
-          }
-        }
-      }
-    } catch {
-      // Fall back to the local keyword picker when cloud AI is unavailable.
-    } finally {
-      setPickingKeywords(false);
-    }
-
-    onCaptionsChange(
-      captions.map((c) => ({
-        ...c,
-        keyWords: extractAutoKeyWords(c.text),
-      }))
-    );
-    setStatusMsg('Updated Spotlight words in every caption.');
   };
 
   const handleDensityRegroup = (nextDensity: WordsPerPage) => {
@@ -787,10 +741,11 @@ export function CaptionsPanel({
                 <Button type="button" variant="outline" size="sm" disabled={polishing} onClick={() => void handleQuickAiPolish()}>
                   <Wand2 aria-hidden="true" /> {polishing ? 'Checking…' : 'Fix spelling with AI'}
                 </Button>
-                <Button type="button" variant="outline" size="sm" disabled={pickingKeywords} onClick={() => void handleAutoPickSpotlightKeywords()}>
-                  <Sparkles aria-hidden="true" /> {pickingKeywords ? 'Picking words…' : 'Pick Spotlight words'}
+                <Button type="button" variant="outline" size="sm" disabled={analyzingEmphasis || !captions.some(cue => cue.text.trim())} onClick={onAnalyzeEmphasis}>
+                  <Sparkles aria-hidden="true" /> {analyzingEmphasis ? 'Analyzing…' : 'Analyze emphasis'}
                 </Button>
               </div>
+              {emphasisStatus && <p role="status" className="mt-1 text-xs caption-panel-muted">{emphasisStatus}</p>}
             </fieldset>
             <fieldset disabled={sourceBusy}>
               <legend className="mb-1.5 text-xs font-medium caption-panel-muted">Shift all timings</legend>
@@ -934,7 +889,7 @@ export function CaptionsPanel({
                           <p className="text-xs caption-panel-muted">Select words to emphasize in Spotlight.</p>
                           <div className="flex flex-wrap gap-1" role="group" aria-label={`Spotlight words for line ${index + 1}`}>
                             {cueWords.map((word, wordIndex) => {
-                              const marked = isWordSpotlightKey(word, cue, spotlightAuto);
+                              const marked = isWordSpotlightKey(word, cue, spotlightAuto, wordIndex);
                               return (
                                 <Button
                                   key={`${cue.id}_chip_${wordIndex}`}
@@ -943,7 +898,7 @@ export function CaptionsPanel({
                                   size="sm"
                                   aria-pressed={marked}
                                   onClick={() => {
-                                    const updated = toggleCueKeyWord(cue, word, spotlightAuto);
+                                    const updated = toggleCueKeyWord(cue, word, spotlightAuto, wordIndex);
                                     onCaptionsChange(captions.map((caption) => caption.id === cue.id ? updated : caption));
                                   }}
                                   className={`cap-word-chip whitespace-normal break-all ${marked ? 'caption-primary-action' : ''}`}

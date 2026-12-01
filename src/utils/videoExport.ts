@@ -14,7 +14,6 @@ import {
   getPreviousCaptionPage,
   getWordVisualSpec,
   isNegativeEmphasisWord,
-  normalizeToken,
   resolveEffectiveEffect,
   resolveEffectiveReveal,
   type AspectRatio,
@@ -58,6 +57,18 @@ export interface ExportOptions {
   onProgress: (percent: number) => void;
 }
 
+function snapshotVideo(video: HTMLVideoElement, target: CanvasRenderingContext2D, maximumDimension: number) {
+  const scale = Math.min(1, maximumDimension / Math.max(video.videoWidth, video.videoHeight));
+  const width = Math.max(1, Math.round(video.videoWidth * scale));
+  const height = Math.max(1, Math.round(video.videoHeight * scale));
+  if (target.canvas.width !== width || target.canvas.height !== height) {
+    target.canvas.width = width;
+    target.canvas.height = height;
+  }
+  target.drawImage(video, 0, 0, width, height);
+  return target.canvas;
+}
+
 export async function exportBurnedInWebM(
   opts: ExportOptions
 ): Promise<{ blob: Blob; usedCleanAudio: boolean; usedAiVoice: boolean }> {
@@ -98,7 +109,12 @@ export async function exportBurnedInWebM(
   await document.fonts.ready;
   if (playbackInterrupted()) throw new Error('Video export stopped because the clip was closed or changed.');
 
-  let foreground: { mask: ReturnType<typeof import('./subjectMask').createSubjectMask>; ctx: CanvasRenderingContext2D } | undefined;
+  const maximumDimension = Math.max(width, height);
+  let foreground: {
+    mask: ReturnType<typeof import('./subjectMask').createSubjectMask>;
+    ctx: CanvasRenderingContext2D;
+    source: CanvasRenderingContext2D;
+  } | undefined;
   if (styleConfig.style === 'st-behind-subject') {
     try {
       const { createSubjectMask, loadSubjectMask } = await import('./subjectMask');
@@ -107,7 +123,8 @@ export async function exportBurnedInWebM(
       layer.width = width;
       layer.height = height;
       const layerCtx = layer.getContext('2d');
-      if (!layerCtx) throw new Error('Could not initialize subject layer.');
+      const sourceCtx = document.createElement('canvas').getContext('2d');
+      if (!layerCtx || !sourceCtx) throw new Error('Could not initialize subject layer.');
       const mask = createSubjectMask();
       video.pause();
       video.currentTime = trimStart;
@@ -124,8 +141,8 @@ export async function exportBurnedInWebM(
           video.addEventListener('seeked', onSeeked, { once: true });
         });
       }
-      await mask.update(video);
-      foreground = { mask, ctx: layerCtx };
+      await mask.update(snapshotVideo(video, sourceCtx, maximumDimension));
+      foreground = { mask, ctx: layerCtx, source: sourceCtx };
     } catch {
       throw new Error('Behind Subject could not load its person mask. Try another browser or choose a different caption style.');
     }
@@ -248,28 +265,22 @@ export async function exportBurnedInWebM(
     return layout;
   };
 
-  let maskPending = false;
-  let lastMaskTime = -Infinity;
   let animation = 0;
   let timer: number | undefined;
+  let stopped = false;
   let failExport: (error: Error) => void;
-  const drawFrame = () => {
-    if (playbackInterrupted()) {
-      failExport(new Error('Video export stopped because the clip was closed or changed.'));
-      return;
-    }
-    const vw = video.videoWidth || 16;
-    const vh = video.videoHeight || 9;
+  const renderFrame = (source: HTMLCanvasElement | HTMLVideoElement, currentTime: number, cue: CaptionCue | null) => {
+    const vw = 'videoWidth' in source ? source.videoWidth : source.width;
+    const vh = 'videoHeight' in source ? source.videoHeight : source.height;
+    if (!vw || !vh) return;
     const scale = Math.max(canvas.width / vw, canvas.height / vh);
     const w = vw * scale;
     const h = vh * scale;
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(video, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    ctx.drawImage(source, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
 
-    const cue = findActiveCaption(captions, video.currentTime);
     if (cue) {
-      const currentTime = video.currentTime;
       const block = getCaptionBlockMotion(styleConfig.style, cue, currentTime, spotlightAuto);
       const fontPx = styleConfig.fontSize * block.fontScale * canvas.width / 340;
       const backdropPadX = containerSpec.hasFullLineBackdrop ? fontPx * CAPTION_LAYOUT.backdropPaddingX : 0;
@@ -296,7 +307,8 @@ export async function exportBurnedInWebM(
       const fit = getCaptionFrameFit(styleConfig, boxWidth, blockHeight, canvas.width, canvas.height);
       const scaleX = fit.x * block.blockScale;
       const scaleY = fit.y * block.blockScale;
-      const top = canvas.height * placement.anchor - blockHeight * scaleY * placement.origin;
+      const anchor = placement.followSubject ? foreground?.mask.getTitleAnchor(width, height) ?? placement.anchor : placement.anchor;
+      const top = canvas.height * anchor - blockHeight * scaleY * placement.origin;
 
       ctx.save();
       ctx.translate(canvas.width * (0.5 + block.shift), top);
@@ -330,7 +342,7 @@ export async function exportBurnedInWebM(
 
       let rowTop = previousHeight + backdropPadY;
       for (const [rowIndex, row] of rows.entries()) {
-        const depth = getDepthRowAppearance(styleConfig.style, rowIndex, styleConfig.accentColor);
+        const depth = getDepthRowAppearance(styleConfig, rowIndex);
         const px = fontPx * depth.scale;
         const wordGapPx = px * clampWordSpacing(styleConfig.wordSpacing);
         let cursor = -row.width * fontPx / 2;
@@ -351,7 +363,8 @@ export async function exportBurnedInWebM(
             cueDurationSec: cueDuration,
             wordElapsedSec,
             wordDurationSec,
-            isSpotlightKey: layout.keywords.includes(normalizeToken(word)),
+            isSpotlightKey: layout.emphasis.has(index),
+            emphasisRole: layout.emphasis.get(index),
             isHeadlineWord: index === layout.headlineIndex,
             isNegative: isNegativeEmphasisWord(word),
             currentTimeSec: currentTime,
@@ -416,7 +429,11 @@ export async function exportBurnedInWebM(
           }
 
           if (spec.outlineColor) {
-            ctx.lineWidth = px * 0.1;
+            if (spec.color === 'transparent') {
+              ctx.shadowBlur = px * 0.04;
+              ctx.shadowOffsetY = px * 0.035;
+            }
+            ctx.lineWidth = px * (spec.outlineWidthEm ?? 0.1);
             ctx.strokeStyle = spec.outlineColor;
             ctx.lineJoin = 'round';
             ctx.strokeText(spec.displayText, 0, 0);
@@ -431,23 +448,42 @@ export async function exportBurnedInWebM(
       ctx.restore();
     }
 
-    if (foreground) {
-      const { mask, ctx: foregroundCtx } = foreground;
-      const frameTime = video.currentTime;
-      if (!maskPending && Math.abs(frameTime - lastMaskTime) >= 0.05) {
-        lastMaskTime = frameTime;
-        maskPending = true;
-        void mask.update(video).catch(() => {
-          failExport(new Error('Person masking failed during export. Try another browser or caption style.'));
-        }).finally(() => { maskPending = false; });
-      }
-      if (cue && mask.drawForeground(foregroundCtx, video, width, height)) {
-        ctx.drawImage(foregroundCtx.canvas, 0, 0);
+    if (foreground && cue && foreground.mask.drawForeground(foreground.ctx, source, width, height)) {
+      ctx.drawImage(foreground.ctx.canvas, 0, 0);
+    }
+  };
+
+  let lastFrameTime = trimStart;
+  const drawFrame = async () => {
+    if (playbackInterrupted()) {
+      failExport(new Error('Video export stopped because the clip was closed or changed.'));
+      return;
+    }
+    const time = video.currentTime;
+    if (time >= trimEnd || video.ended) {
+      if (recorder.state !== 'inactive') recorder.stop();
+      return;
+    }
+    if (!foreground || time - lastFrameTime >= 1 / 32) {
+      const cue = findActiveCaption(captions, time);
+      try {
+        let source: HTMLCanvasElement | HTMLVideoElement = video;
+        if (foreground && cue) {
+          // A captured frame and its matte stay together even while the source keeps playing for audio.
+          source = snapshotVideo(video, foreground.source, maximumDimension);
+          await foreground.mask.update(source);
+          if (stopped) return;
+        }
+        renderFrame(source, time, cue);
+        lastFrameTime = time;
+      } catch {
+        failExport(new Error(foreground ? 'Person masking failed during export. Try another browser or caption style.'
+          : 'Could not render video for export. Try downloading again.'));
+        return;
       }
     }
-
     const len = trimEnd - trimStart;
-    onProgress(len > 0 ? Math.max(0, Math.min(100, ((video.currentTime - trimStart) / len) * 100)) : 0);
+    onProgress(len > 0 ? Math.max(0, Math.min(100, ((time - trimStart) / len) * 100)) : 0);
 
     if (video.currentTime >= trimEnd || video.ended) {
       if (recorder.state !== 'inactive') recorder.stop();
@@ -464,6 +500,7 @@ export async function exportBurnedInWebM(
   return new Promise((resolve, reject) => {
     let settled = false;
     const cleanup = () => {
+      stopped = true;
       cancelAnimationFrame(animation);
       window.clearInterval(timer);
       foreground?.mask.clear();
@@ -510,6 +547,9 @@ export async function exportBurnedInWebM(
           voiceSource.start();
         }
         recorder.start(250);
+        if (foreground) {
+          renderFrame(foreground.source.canvas, trimStart, findActiveCaption(captions, trimStart));
+        }
         animation = requestAnimationFrame(drawFrame);
         timer = window.setInterval(() => {
           if (playbackInterrupted()) {
