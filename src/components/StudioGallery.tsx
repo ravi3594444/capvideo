@@ -2,20 +2,11 @@ import { Button } from '@astryxdesign/core/Button';
 import { ArrowDownRight, ArrowRight, FileVideo, FolderOpen, Pause, Play, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { findActiveCaption, findPreviousCaption, getCaptionSpecimenTime, type StyleConfig } from '../utils/captions';
+import { CAPTION_LIBRARY_FILTERS, findActiveCaption, findPreviousCaption, getCaptionSpecimenTime, type StyleConfig } from '../utils/captions';
 import type { StudioDraft } from '../utils/draftStorage';
 import { CaptionOverlay } from './CaptionOverlay';
 import { SubjectForeground } from './SubjectForeground';
 import { galleryPreviewCues, galleryTemplates, type GalleryTemplate } from './galleryTemplates';
-
-const categories = [
-  { id: 'all', label: 'All styles' },
-  { id: 'context', label: 'Context' },
-  { id: 'simple', label: 'Clean' },
-  { id: 'creator', label: 'Creator' },
-  { id: 'font-switch', label: 'Kinetic' },
-  { id: 'preset', label: 'Presets' },
-] as const;
 
 // Portrait clip by ANTONI SHKRABA production, used under the Pexels License.
 // https://www.pexels.com/video/woman-looking-at-camera-and-speaking-8135208/
@@ -44,21 +35,15 @@ function GalleryTemplateCard({ template, selected, reducedMotion, onSelect }: {
 }) {
   const [auditioning, setAuditioning] = useState(false);
   const [time, setTime] = useState(0);
-  const presetCue = useMemo(() => template.sampleText
-    ? { id: template.id, start: 0, end: 2.4, text: template.sampleText }
-    : null, [template.id, template.sampleText]);
+  const cue = useMemo(() => ({ id: template.id, start: 0, end: 2.4, text: template.sampleText }), [template.id, template.sampleText]);
 
   useEffect(() => {
     if (reducedMotion || !auditioning) return;
     const start = performance.now();
-    const duration = presetCue?.end ?? 7;
-    const timer = window.setInterval(() => setTime(((performance.now() - start) / 1000) % duration), 60);
+    const timer = window.setInterval(() => setTime(((performance.now() - start) / 1000) % cue.end), 60);
     return () => window.clearInterval(timer);
-  }, [auditioning, presetCue, reducedMotion]);
+  }, [auditioning, cue.end, reducedMotion]);
 
-  const cue = presetCue ?? (!reducedMotion && auditioning
-    ? findActiveCaption(galleryPreviewCues, time) ?? galleryPreviewCues[0]
-    : galleryPreviewCues[0]);
   const previewTime = template.category === 'context' ? getCaptionSpecimenTime(cue) : stillPreviewTime;
   return (
     <button
@@ -172,9 +157,7 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
           <source src={previewVideoUrl} type="video/mp4" />
         </video>
         <div className="gallery-video-gradient" aria-hidden="true" />
-        <div className="gallery-video-caption" aria-hidden="true">
-          {cue && <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={time} config={template.style} />}
-        </div>
+        {cue && <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={time} config={template.style} subjectOutline ariaHidden />}
         {behindSubject && (
           <SubjectForeground videoRef={videoRef} source={previewVideoUrl} />
         )}
@@ -215,7 +198,7 @@ interface StudioGalleryProps {
 
 export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, onTemplate }: StudioGalleryProps) {
   const drafts = currentDraft ? [currentDraft, ...recentDrafts] : recentDrafts;
-  const [category, setCategory] = useState<(typeof categories)[number]['id']>('all');
+  const [category, setCategory] = useState<(typeof CAPTION_LIBRARY_FILTERS)[number]['id']>('all');
   const [selected, setSelected] = useState(galleryTemplates[0]);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
   const reducedMotion = useMediaMatch(reduceMotionQuery);
@@ -255,14 +238,20 @@ export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, o
         <section className="gallery-library" aria-label="Caption templates">
           <div className="gallery-filter-bar">
             <div className="gallery-filters" role="group" aria-label="Filter caption templates">
-              {categories.map(({ id, label }) => (
+              {CAPTION_LIBRARY_FILTERS.map(({ id, label }) => (
                 <Button
                   key={id}
                   label={label}
                   size="sm"
                   variant="secondary"
                   aria-pressed={id === category}
-                  onClick={() => setCategory(id)}
+                  onClick={() => {
+                    setCategory(id);
+                    if (id !== 'all' && selected.category !== id) {
+                      const firstInCategory = galleryTemplates.find(template => template.category === id);
+                      if (firstInCategory) setSelected(firstInCategory);
+                    }
+                  }}
                   className="gallery-filter"
                 />
               ))}

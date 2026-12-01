@@ -1,4 +1,5 @@
 import {
+  CAPTION_DEPTH_OUTLINE,
   CAPTION_LAYOUT,
   clampWordSpacing,
   createCaptionLayout,
@@ -8,6 +9,7 @@ import {
   getCaptionBlockMotion,
   getCaptionContainerSpec,
   getCaptionFrameFit,
+  getCaptionGlow,
   getCaptionPlacement,
   getCaptionWordClock,
   getDepthRowAppearance,
@@ -279,6 +281,7 @@ export async function exportBurnedInWebM(
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(source, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    const outlines: { transform: DOMMatrix; font: string; px: number; opacity: number; text: string }[] = [];
 
     if (cue) {
       const block = getCaptionBlockMotion(styleConfig.style, cue, currentTime, spotlightAuto);
@@ -381,6 +384,9 @@ export async function exportBurnedInWebM(
           if (useDifference) ctx.globalCompositeOperation = 'difference';
           ctx.font = `${spec.fontStyle} ${spec.fontWeight} ${px}px ${spec.fontCss}`;
           ctx.textAlign = 'center';
+          if (foreground) {
+            outlines.push({ transform: ctx.getTransform(), font: ctx.font, px, opacity: spec.opacity, text: spec.displayText });
+          }
 
           if (spec.backgroundColor) {
             const backgroundWidth = ctx.measureText(spec.displayText).width + padding * 2;
@@ -417,6 +423,17 @@ export async function exportBurnedInWebM(
             ctx.strokeStyle = '#000000';
             ctx.lineJoin = 'round';
             ctx.strokeText(spec.displayText, 0, 0);
+          } else if (spec.shadowMode === 'glow') {
+            const scale = ctx.getTransform();
+            const visibleFont = px * Math.hypot(scale.a, scale.b);
+            ctx.fillStyle = color;
+            for (const shadow of getCaptionGlow(color)) {
+              ctx.shadowColor = shadow.color;
+              ctx.shadowBlur = visibleFont * shadow.blurEm;
+              ctx.shadowOffsetY = visibleFont * shadow.offsetEm;
+              ctx.fillText(spec.displayText, 0, 0);
+            }
+            ctx.shadowColor = 'transparent';
           } else if (spec.shadowMode === 'neon') {
             ctx.lineWidth = Math.max(2, px / 7);
             ctx.strokeStyle = '#000000';
@@ -450,6 +467,24 @@ export async function exportBurnedInWebM(
 
     if (foreground && cue && foreground.mask.drawForeground(foreground.ctx, source, width, height)) {
       ctx.drawImage(foreground.ctx.canvas, 0, 0);
+      for (const word of outlines) {
+        const { color, widthEm, shadow, shadowOffsetEm, shadowBlurEm } = CAPTION_DEPTH_OUTLINE;
+        const visibleFont = word.px * Math.hypot(word.transform.a, word.transform.b);
+        ctx.save();
+        ctx.setTransform(word.transform);
+        ctx.font = word.font;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.globalAlpha = word.opacity;
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = word.px * widthEm;
+        ctx.strokeStyle = color;
+        ctx.shadowColor = shadow;
+        ctx.shadowOffsetY = visibleFont * shadowOffsetEm;
+        ctx.shadowBlur = visibleFont * shadowBlurEm;
+        ctx.strokeText(word.text, 0, 0);
+        ctx.restore();
+      }
     }
   };
 

@@ -15,7 +15,9 @@ import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import {
   CAPTION_FONT_OPTIONS,
+  CAPTION_LIBRARY_FILTERS,
   CAPTION_STYLE_CATALOG,
+  CAPTION_STYLE_LIBRARY,
   clampTextHeight,
   clampVerticalPosition,
   clampWordSpacing,
@@ -33,7 +35,6 @@ import {
   type CaptionCue,
   type CaptionFont,
   type CaptionPosition,
-  type CuratedPresetPack,
   type EntranceEffect,
   type StyleConfig,
 } from '../utils/captions';
@@ -62,17 +63,9 @@ interface StylePanelProps {
   onSignInPrompt: () => void;
 }
 
-type LookFilter = 'featured' | CuratedPresetPack['intent'];
+type LookFilter = typeof CAPTION_LIBRARY_FILTERS[number]['id'];
 
-const LOOK_FILTERS: { id: LookFilter; label: string }[] = [
-  { id: 'featured', label: 'Featured' },
-  { id: 'context', label: 'Context' },
-  { id: 'clean', label: 'Clean' },
-  { id: 'social', label: 'Social' },
-  { id: 'expressive', label: 'Expressive' },
-];
-
-const LOOK_SPECIMENS = CURATED_PRESET_PACKS.map((look) => ({
+const LOOK_SPECIMENS = CAPTION_STYLE_LIBRARY.map((look) => ({
   look,
   cue: { ...STYLE_PREVIEW_SAMPLE, id: `look_${look.id}`, text: look.sampleText },
   config: {
@@ -161,7 +154,7 @@ export function StylePanel({
   const [presetMsg, setPresetMsg] = useState('');
   const [animating, setAnimating] = useState(() => !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const [replayKey, setReplayKey] = useState(0);
-  const [filter, setFilter] = useState<LookFilter>(() => findMatchingLook(styleConfig)?.intent === 'context' ? 'context' : 'featured');
+  const [filter, setFilter] = useState<LookFilter>('all');
   const [showPreview, setShowPreview] = useState(false);
   const previewToggleRef = useRef<HTMLButtonElement>(null);
 
@@ -178,7 +171,7 @@ export function StylePanel({
   const appliedLook = findMatchingLook(styleConfig);
   const selectedLook = previewConfig ? findMatchingLook(previewConfig) : appliedLook;
   const previewCue = sampleCue?.text.trim() ? sampleCue : STYLE_PREVIEW_SAMPLE;
-  const visibleLooks = LOOK_SPECIMENS.filter(({ look }) => filter === 'featured' ? look.featured : look.intent === filter);
+  const visibleLooks = LOOK_SPECIMENS.filter(({ look }) => filter === 'all' || look.intent === filter);
   const previewOpen = showPreview || Boolean(previewConfig);
 
   const replay = () => {
@@ -278,7 +271,7 @@ export function StylePanel({
       </div>
 
       <div role="group" aria-label="Caption style categories" className="caption-look-filters">
-        {LOOK_FILTERS.map((item) => (
+        {CAPTION_LIBRARY_FILTERS.map((item) => (
           <button key={item.id} type="button" aria-pressed={item.id === filter} onClick={() => setFilter(item.id)}>
             {item.label}
           </button>

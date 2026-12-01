@@ -424,8 +424,15 @@ textarea {
   z-index: 1;
 }
 
-:is(.workspace-media, .gallery-preview-frame):has(> .caption-subject-foreground[data-mask-status="loading"]) .st-behind-subject {
+.cap-depth-outline {
+  z-index: 2;
   visibility: hidden;
+}
+
+.cap-depth-outline .cap-previous { visibility: hidden; }
+
+:is(.workspace-media, .gallery-preview-frame):has(> .caption-subject-foreground[data-mask-status="ready"]) > .cap-depth-outline {
+  visibility: visible;
 }
 
 .caption-subject-status {
@@ -439,7 +446,7 @@ textarea {
   background: #171717e8;
   color: #fff;
   font-size: .7rem;
-  z-index: 2;
+  z-index: 3;
   pointer-events: none;
 }
 
@@ -447,4 +454,4 @@ textarea {
   text-shadow: 0 2px 5px #0008;
 }
 
-.gallery-preview-play { z-index: 2; }
+.gallery-preview-play { z-index: 3; }

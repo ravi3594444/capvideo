@@ -4,7 +4,7 @@ import type { CaptionFont, CaptionStyle, CuratedPresetPack, RevealMode, WordVisu
 export const CONTEXT_PRESET_PACKS: CuratedPresetPack[] = [
   {
     id: 'pack-focus-cut', label: 'Focus Cut', intent: 'context',
-    subtitle: 'Bold white captions with a soft glow on the key word', sampleText: 'Find real value.',
+    subtitle: 'Steady white glow with timed color on key words', sampleText: 'Find real value.',
     apply: { style: 'st-hormozi', fontFamily: 'manrope', position: 'pos-third', accentColor: '#ffe166', fontSize: 25, revealMode: 'spotlight', effect: 'none', wordsPerPage: '3', wordSpacing: 0.16 },
   },
   {
@@ -39,7 +39,7 @@ export const CONTEXT_PRESET_PACKS: CuratedPresetPack[] = [
   },
   {
     id: 'pack-depth-headline', label: 'Depth Headline', intent: 'context',
-    subtitle: 'Large, solid headlines pass behind the person', sampleText: 'Big ideas.',
+    subtitle: 'Solid titles behind the subject with a readable outline across them', sampleText: 'Big ideas.',
     apply: { style: 'st-behind-subject', fontFamily: 'impact', position: 'pos-centre', accentColor: '#ffe582', fontSize: 38, revealMode: 'spotlight', effect: 'none', wordsPerPage: '2', wordSpacing: 0.14 },
   },
   {
@@ -63,7 +63,7 @@ export function usesContextEmphasis(style: CaptionStyle, reveal: RevealMode): bo
 
 export function getContextWordSpec(
   style: CaptionStyle, fontFamily: CaptionFont | undefined, fontCss: string,
-  word: string, emphasis: EmphasisRole | undefined, accent: string, isOn: boolean,
+  word: string, emphasis: EmphasisRole | undefined, accent: string,
 ): WordVisualSpec {
   const serif = style === 'st-editorial' || (style === 'st-behind-subject' && fontFamily === 'editorial');
   const hollow = style === 'st-behind-subject' && fontFamily === 'system';
@@ -86,7 +86,7 @@ export function getContextWordSpec(
     scale: condensed ? 1.13 : 1,
     translateYEm: 0,
     rotateDeg: 0,
-    shadowMode: marker || style === 'st-cinema' ? 'none' : style === 'st-hormozi' && emphasis && isOn ? 'neon' : 'soft',
+    shadowMode: marker || style === 'st-cinema' ? 'none' : style === 'st-hormozi' ? 'glow' : 'soft',
     isSpotlightKey: Boolean(emphasis),
   };
 }

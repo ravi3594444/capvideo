@@ -89,6 +89,7 @@ function VideoCaptionOverlay({ videoRef, videoUrl, captions, styleConfig, styleP
         previousCue={styleConfig.pageLayout === 'stack' ? findPreviousCaption(captions, cue) : null}
         currentTime={previewCue ? getCaptionSpecimenTime(cue) : time}
         config={styleConfig}
+        subjectOutline
         onEdit={cue === STYLE_PREVIEW_SAMPLE ? undefined : onSelectCueForEdit}
       />
       {previewCue && <span className="pointer-events-none absolute right-2 top-2 z-[2] rounded bg-black/75 px-2 py-1 text-[11px] text-white">

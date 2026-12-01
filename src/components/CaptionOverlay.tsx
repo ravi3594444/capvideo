@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
+  CAPTION_DEPTH_OUTLINE,
   CAPTION_LAYOUT,
   clampWordSpacing,
   createCaptionLayout,
@@ -7,6 +8,7 @@ import {
   getCaptionBlockMotion,
   getCaptionContainerSpec,
   getCaptionFrameFit,
+  getCaptionGlow,
   getCaptionPlacement,
   getCaptionWordClock,
   getDepthRowAppearance,
@@ -26,9 +28,11 @@ interface CaptionOverlayProps {
   currentTime: number;
   config: StyleConfig;
   onEdit?: (cue: CaptionCue) => void;
+  subjectOutline?: boolean;
+  ariaHidden?: boolean;
 }
 
-export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit }: CaptionOverlayProps) {
+export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, subjectOutline, ariaHidden }: CaptionOverlayProps) {
   const overlayRef = useRef<HTMLSpanElement>(null);
   const [metrics, setMetrics] = useState({ width: 0, height: 0, fontSize: 1, fontRevision: 0 });
   const block = getCaptionBlockMotion(config.style, cue, currentTime, config.spotlightAuto ?? true);
@@ -101,114 +105,139 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit }
     metrics.width,
     metrics.height,
   );
-  const Word = onEdit ? 'button' : 'span';
+  const overlayClass = `cap-overlay ${config.position} ${config.style}`;
+  const overlayStyle = {
+    top: placement.followSubject ? `var(--caption-depth-anchor, ${top})` : top,
+    transform: `translateY(${-placement.origin * 100}%)`,
+    fontSize,
+    '--caption-fit-x': fit.x,
+    '--caption-fit-y': fit.y,
+    '--caption-block-scale': block.blockScale,
+    '--caption-shift': `${block.shift * 100 / CAPTION_LAYOUT.safeWidth}%`,
+    '--caption-origin': `${placement.origin * 100}%`,
+    mixBlendMode: config.blendMode === 'difference' ? 'difference' : undefined,
+  } as CSSProperties;
+
+  const renderCaption = (outlineOnly = false) => {
+    if (!layout || !page) return null;
+    const edit = outlineOnly ? undefined : onEdit;
+    const Word = edit ? 'button' : 'span';
+    return (
+      <span className="cap-content">
+        {previousText && <span className="cap-previous" style={{ maxWidth: fit.previousWidth }}>{previousText}</span>}
+        <span
+          className={`cap-rows ${container.hasFullLineBackdrop ? 'cap-line-backdrop' : ''}`}
+          style={{
+            gap: `${CAPTION_LAYOUT.lineGap}em`,
+            backgroundColor: outlineOnly ? undefined : container.backdropColor ?? undefined,
+            borderRadius: container.hasFullLineBackdrop ? `${container.backdropRadiusEm}em` : undefined,
+          }}
+        >
+          {page.rows.map((row, rowIndex) => {
+            const depth = getDepthRowAppearance(config, rowIndex);
+            return (
+              <span
+                key={row.words[0].index}
+                className="cap-row"
+                style={{ fontSize: `${depth.scale}em`, height: `${row.height / depth.scale}em`, gap: `${clampWordSpacing(config.wordSpacing)}em` }}
+              >
+                {row.words.map(({ word, index, width }) => {
+                  const spec = getWordVisualSpec({
+                    ...config,
+                    word,
+                    wordIndex: index,
+                    activeWordIndex: clock.index,
+                    revealMode,
+                    effect,
+                    cueElapsedSec: Math.max(0, currentTime - page.start),
+                    cueDurationSec: Math.max(0.2, page.end - page.start),
+                    wordElapsedSec: clock.elapsed,
+                    wordDurationSec: clock.duration,
+                    isSpotlightKey: layout.current.emphasis.has(index),
+                    emphasisRole: layout.current.emphasis.get(index),
+                    isHeadlineWord: index === layout.current.headlineIndex,
+                    isNegative: isNegativeEmphasisWord(word),
+                    currentTimeSec: currentTime,
+                  });
+                  const color = depth.color ?? spec.color;
+                  let textShadow = spec.shadowMode === 'none' ? 'none' : undefined;
+                  if (contextual && spec.shadowMode === 'soft') textShadow = '0 .07em .22em #000d';
+                  if (spec.shadowMode === 'neon') {
+                    textShadow = `0 0 .18em ${color}, 0 0 .55em ${color}, 0 0 .08em #000`;
+                  }
+                  if (spec.shadowMode === 'glow') {
+                    textShadow = getCaptionGlow(color).reverse().map(shadow =>
+                      `0 ${shadow.offsetEm}em ${shadow.blurEm}em ${shadow.color}`).join(', ');
+                  }
+                  if (spec.glitchColorShift && spec.glitchDxPx) {
+                    const dx = spec.glitchDxPx;
+                    textShadow = `${-dx}px 0 rgba(255,45,85,0.8), ${dx}px 0 rgba(34,211,238,0.8)`;
+                  }
+                  const hollow = spec.color === 'transparent' && Boolean(spec.outlineColor);
+                  const stroke = outlineOnly ? CAPTION_DEPTH_OUTLINE.color : spec.outlineColor;
+                  const strokeWidth = outlineOnly ? CAPTION_DEPTH_OUTLINE.widthEm : spec.outlineWidthEm ?? 0.1;
+                  const filter = outlineOnly
+                    ? `drop-shadow(0 ${CAPTION_DEPTH_OUTLINE.shadowOffsetEm}em ${CAPTION_DEPTH_OUTLINE.shadowBlurEm}em ${CAPTION_DEPTH_OUTLINE.shadow})`
+                    : hollow ? 'drop-shadow(0 .035em .04em #000b)' : undefined;
+
+                  return (
+                    <span key={`${cue.id}_${index}`} className="cap-word-slot" style={{ width: `${width}em` }}>
+                      {!spec.isHidden && (
+                        <Word
+                          {...(edit && {
+                            type: 'button' as const,
+                            onClick: () => edit(cue),
+                            title: 'Edit this caption',
+                            'aria-label': `Edit caption, ${word}`,
+                          })}
+                          style={{
+                            fontFamily: spec.fontCss,
+                            fontWeight: spec.fontWeight,
+                            fontStyle: spec.fontStyle,
+                            color: outlineOnly ? 'transparent' : color,
+                            opacity: spec.opacity,
+                            backgroundColor: outlineOnly ? undefined : spec.backgroundColor ?? undefined,
+                            transform: `translateY(${spec.translateYEm}em) rotate(${spec.rotateDeg}deg) scale(${spec.scale})`,
+                            textShadow: outlineOnly || hollow ? 'none' : textShadow,
+                            filter,
+                            borderRadius: spec.borderRadiusEm == null ? undefined : `${spec.borderRadiusEm}em`,
+                            WebkitTextStroke: stroke ? `${strokeWidth}em ${stroke}` : undefined,
+                            paintOrder: stroke ? 'stroke fill' : undefined,
+                          }}
+                          className={`w border-0 ${index === clock.index ? 'on' : ''}`}
+                          data-emphasis={!outlineOnly && contextual && spec.isSpotlightKey ? layout.current.emphasis.get(index) : undefined}
+                        >
+                          {spec.displayText}
+                        </Word>
+                      )}
+                    </span>
+                  );
+                })}
+              </span>
+            );
+          })}
+        </span>
+      </span>
+    );
+  };
 
   return (
-    <span
-      ref={overlayRef}
-      data-testid={onEdit ? 'caption-overlay' : undefined}
-      data-contextual={contextual || undefined}
-      className={`cap-overlay ${config.position} ${config.style}`}
-      style={{
-        top: placement.followSubject ? `var(--caption-depth-anchor, ${top})` : top,
-        transform: `translateY(${-placement.origin * 100}%)`,
-        fontSize,
-        '--caption-fit-x': fit.x,
-        '--caption-fit-y': fit.y,
-        '--caption-block-scale': block.blockScale,
-        '--caption-shift': `${block.shift * 100 / CAPTION_LAYOUT.safeWidth}%`,
-        '--caption-origin': `${placement.origin * 100}%`,
-        mixBlendMode: config.blendMode === 'difference' ? 'difference' : undefined,
-      } as CSSProperties}
-    >
-      {layout && page && (
-        <span className="cap-content">
-          {previousText && <span className="cap-previous" style={{ maxWidth: fit.previousWidth }}>{previousText}</span>}
-          <span
-            className={`cap-rows ${container.hasFullLineBackdrop ? 'cap-line-backdrop' : ''}`}
-            style={{
-              gap: `${CAPTION_LAYOUT.lineGap}em`,
-              backgroundColor: container.backdropColor ?? undefined,
-              borderRadius: container.hasFullLineBackdrop ? `${container.backdropRadiusEm}em` : undefined,
-            }}
-          >
-            {page.rows.map((row, rowIndex) => {
-              const depth = getDepthRowAppearance(config, rowIndex);
-              return (
-                <span
-                  key={row.words[0].index}
-                  className="cap-row"
-                  style={{ fontSize: `${depth.scale}em`, height: `${row.height / depth.scale}em`, gap: `${clampWordSpacing(config.wordSpacing)}em` }}
-                >
-                  {row.words.map(({ word, index, width }) => {
-                    const spec = getWordVisualSpec({
-                      ...config,
-                      word,
-                      wordIndex: index,
-                      activeWordIndex: clock.index,
-                      revealMode,
-                      effect,
-                      cueElapsedSec: Math.max(0, currentTime - page.start),
-                      cueDurationSec: Math.max(0.2, page.end - page.start),
-                      wordElapsedSec: clock.elapsed,
-                      wordDurationSec: clock.duration,
-                      isSpotlightKey: layout.current.emphasis.has(index),
-                      emphasisRole: layout.current.emphasis.get(index),
-                      isHeadlineWord: index === layout.current.headlineIndex,
-                      isNegative: isNegativeEmphasisWord(word),
-                      currentTimeSec: currentTime,
-                    });
-                    let textShadow = spec.shadowMode === 'none' ? 'none' : undefined;
-                    if (contextual && spec.shadowMode === 'soft') textShadow = '0 .07em .22em #000d';
-                    if (spec.shadowMode === 'neon') {
-                      const color = depth.color ?? spec.color;
-                      textShadow = `0 0 .18em ${color}, 0 0 .55em ${color}, 0 0 .08em #000`;
-                    }
-                    if (spec.glitchColorShift && spec.glitchDxPx) {
-                      const dx = spec.glitchDxPx;
-                      textShadow = `${-dx}px 0 rgba(255,45,85,0.8), ${dx}px 0 rgba(34,211,238,0.8)`;
-                    }
-                    const hollow = spec.color === 'transparent' && Boolean(spec.outlineColor);
-
-                    return (
-                      <span key={`${cue.id}_${index}`} className="cap-word-slot" style={{ width: `${width}em` }}>
-                        {!spec.isHidden && (
-                          <Word
-                            {...(onEdit && {
-                              type: 'button' as const,
-                              onClick: () => onEdit(cue),
-                              title: 'Edit this caption',
-                              'aria-label': `Edit caption, ${word}`,
-                            })}
-                            style={{
-                              fontFamily: spec.fontCss,
-                              fontWeight: spec.fontWeight,
-                              fontStyle: spec.fontStyle,
-                              color: depth.color ?? spec.color,
-                              opacity: spec.opacity,
-                              backgroundColor: spec.backgroundColor ?? undefined,
-                              transform: `translateY(${spec.translateYEm}em) rotate(${spec.rotateDeg}deg) scale(${spec.scale})`,
-                              textShadow: hollow ? 'none' : textShadow,
-                              filter: hollow ? 'drop-shadow(0 .035em .04em #000b)' : undefined,
-                              borderRadius: spec.borderRadiusEm == null ? undefined : `${spec.borderRadiusEm}em`,
-                              WebkitTextStroke: spec.outlineColor ? `${spec.outlineWidthEm ?? 0.1}em ${spec.outlineColor}` : undefined,
-                              paintOrder: spec.outlineColor ? 'stroke fill' : undefined,
-                            }}
-                            className={`w border-0 ${index === clock.index ? 'on' : ''}`}
-                            data-emphasis={contextual && spec.isSpotlightKey ? layout.current.emphasis.get(index) : undefined}
-                          >
-                            {spec.displayText}
-                          </Word>
-                        )}
-                      </span>
-                    );
-                  })}
-                </span>
-              );
-            })}
-          </span>
+    <>
+      <span
+        ref={overlayRef}
+        aria-hidden={ariaHidden}
+        data-testid={onEdit ? 'caption-overlay' : undefined}
+        data-contextual={contextual || undefined}
+        className={overlayClass}
+        style={overlayStyle}
+      >
+        {renderCaption()}
+      </span>
+      {subjectOutline && config.style === 'st-behind-subject' && (
+        <span className={`${overlayClass} cap-depth-outline`} aria-hidden="true" style={{ ...overlayStyle, mixBlendMode: undefined }}>
+          {renderCaption(true)}
         </span>
       )}
-    </span>
+    </>
   );
 }
