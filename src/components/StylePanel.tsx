@@ -177,7 +177,9 @@ export function StylePanel({
   const appliedStyle = CAPTION_STYLE_CATALOG.find((option) => option.id === styleConfig.style) ?? CAPTION_STYLE_CATALOG[0];
   const appliedLook = findMatchingLook(styleConfig);
   const selectedLook = previewConfig ? findMatchingLook(previewConfig) : appliedLook;
-  const previewCue = sampleCue?.text.trim() ? sampleCue : STYLE_PREVIEW_SAMPLE;
+  const hasOwnCaption = sampleCue !== STYLE_PREVIEW_SAMPLE && Boolean(sampleCue?.text.trim());
+  const previewCue = hasOwnCaption && sampleCue ? sampleCue
+    : LOOK_SPECIMENS.find(({ look }) => look.id === selectedLook?.id)?.cue ?? STYLE_PREVIEW_SAMPLE;
   const visibleLooks = LOOK_SPECIMENS.filter(({ look }) => filter === 'featured' ? look.featured : look.intent === filter);
   const previewOpen = showPreview || Boolean(previewConfig);
 
@@ -255,7 +257,7 @@ export function StylePanel({
               <CaptionMotionPreview key={`${previewCue.id}_${replayKey}`} cue={previewCue} config={displayedConfig} playing={animating} />
             </div>
             <div className="caption-look-transport">
-              <span>{previewCue === STYLE_PREVIEW_SAMPLE ? 'Sample caption' : 'Your caption'}</span>
+              <span>{hasOwnCaption ? 'Your caption' : 'Sample caption'}</span>
               <div className="caption-look-actions">
                 {previewConfig && onViewOnVideo && (
                   <button type="button" className="caption-look-preview-toggle" onClick={onViewOnVideo}>

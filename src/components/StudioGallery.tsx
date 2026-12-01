@@ -95,20 +95,28 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
   const [time, setTime] = useState(stillPreviewTime);
   const [blocked, setBlocked] = useState(false);
   const behindSubject = template.style.style === 'st-behind-subject';
+  const previewCues = useMemo(() => {
+    if (!template.sampleText) return galleryPreviewCues;
+    const [first, ...rest] = galleryPreviewCues;
+    return [{ ...first, text: template.sampleText, keyWords: undefined }, ...rest];
+  }, [template.sampleText]);
+  const showStill = reducedMotion && playOverride === null;
+  const sampleTime = template.category === 'context' ? getCaptionSpecimenTime(previewCues[0]) : stillPreviewTime;
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !behindSubject || !reducedMotion || playOverride !== null) return;
+    if (!video || !behindSubject || !showStill) return;
 
     const prepareStillFrame = () => {
-      if (video.currentTime === 0 && Number.isFinite(video.duration)) {
-        video.currentTime = Math.min(stillPreviewTime, video.duration);
+      if (Number.isFinite(video.duration)) {
+        const nextTime = Math.min(sampleTime, video.duration);
+        if (Math.abs(video.currentTime - nextTime) > 0.01) video.currentTime = nextTime;
       }
     };
     if (video.readyState >= 1) prepareStillFrame();
     else video.addEventListener('loadedmetadata', prepareStillFrame, { once: true });
     return () => video.removeEventListener('loadedmetadata', prepareStillFrame);
-  }, [behindSubject, reducedMotion, playOverride]);
+  }, [behindSubject, showStill, sampleTime]);
 
   useEffect(() => {
     const update = () => setPageVisible(!document.hidden);
@@ -153,8 +161,9 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
     };
   }, [wantsPlayback, pageVisible, inView, blocked]);
 
-  const cue = findActiveCaption(galleryPreviewCues, time);
-  const previousCue = template.style.pageLayout === 'stack' ? findPreviousCaption(galleryPreviewCues, cue) : null;
+  const previewTime = showStill ? sampleTime : time;
+  const cue = findActiveCaption(previewCues, previewTime);
+  const previousCue = template.style.pageLayout === 'stack' ? findPreviousCaption(previewCues, cue) : null;
   const showPause = wantsPlayback && !blocked;
 
   return (
@@ -172,7 +181,7 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
           <source src={previewVideoUrl} type="video/mp4" />
         </video>
         <div className="gallery-video-gradient" aria-hidden="true" />
-        {cue && <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={time} config={template.style} subjectOutline ariaHidden />}
+        {cue && <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={previewTime} config={template.style} subjectOutline ariaHidden />}
         {behindSubject && (
           <SubjectForeground videoRef={videoRef} source={previewVideoUrl} />
         )}

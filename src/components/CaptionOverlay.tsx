@@ -1,6 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
-  CAPTION_DEPTH_OUTLINE,
   CAPTION_LAYOUT,
   clampWordSpacing,
   createCaptionLayout,
@@ -8,7 +7,6 @@ import {
   getCaptionBlockMotion,
   getCaptionContainerSpec,
   getCaptionFrameFit,
-  getCaptionGlow,
   getCaptionPlacement,
   getCaptionWordClock,
   getDepthRowAppearance,
@@ -20,6 +18,7 @@ import {
   type CaptionCue,
   type StyleConfig,
 } from '../utils/captions';
+import { CAPTION_DEPTH_OUTLINE, captionShadowCss, getCaptionWordPaint } from '../utils/captionPaint';
 import { usesContextEmphasis } from '../utils/contextLooks';
 
 interface CaptionOverlayProps {
@@ -159,26 +158,10 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                     isNegative: isNegativeEmphasisWord(word),
                     currentTimeSec: currentTime,
                   });
-                  const color = depth.color ?? spec.color;
-                  let textShadow = spec.shadowMode === 'none' ? 'none' : undefined;
-                  if (contextual && spec.shadowMode === 'soft') textShadow = '0 .07em .22em #000d';
-                  if (spec.shadowMode === 'neon') {
-                    textShadow = `0 0 .18em ${color}, 0 0 .55em ${color}, 0 0 .08em #000`;
-                  }
-                  if (spec.shadowMode === 'glow') {
-                    textShadow = getCaptionGlow(color).reverse().map(shadow =>
-                      `0 ${shadow.offsetEm}em ${shadow.blurEm}em ${shadow.color}`).join(', ');
-                  }
-                  if (spec.glitchColorShift && spec.glitchDxPx) {
-                    const dx = spec.glitchDxPx;
-                    textShadow = `${-dx}px 0 rgba(255,45,85,0.8), ${dx}px 0 rgba(34,211,238,0.8)`;
-                  }
-                  const hollow = spec.color === 'transparent' && Boolean(spec.outlineColor);
-                  const stroke = outlineOnly ? CAPTION_DEPTH_OUTLINE.color : spec.outlineColor;
-                  const strokeWidth = outlineOnly ? CAPTION_DEPTH_OUTLINE.widthEm : spec.outlineWidthEm ?? 0.1;
-                  const filter = outlineOnly
-                    ? `drop-shadow(0 ${CAPTION_DEPTH_OUTLINE.shadowOffsetEm}em ${CAPTION_DEPTH_OUTLINE.shadowBlurEm}em ${CAPTION_DEPTH_OUTLINE.shadow})`
-                    : hollow ? 'drop-shadow(0 .035em .04em #000b)' : undefined;
+                  const color = outlineOnly ? 'transparent' : depth.color ?? spec.color;
+                  const { stroke, shadows } = outlineOnly ? CAPTION_DEPTH_OUTLINE : getCaptionWordPaint(spec, color);
+                  const hollow = color === 'transparent';
+                  const shadowList = [...shadows].reverse().map(captionShadowCss);
 
                   return (
                     <span key={`${cue.id}_${index}`} className="cap-word-slot" style={{ width: `${width}em` }}>
@@ -194,14 +177,14 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                             fontFamily: spec.fontCss,
                             fontWeight: spec.fontWeight,
                             fontStyle: spec.fontStyle,
-                            color: outlineOnly ? 'transparent' : color,
+                            color,
                             opacity: spec.opacity,
-                            backgroundColor: outlineOnly ? undefined : spec.backgroundColor ?? undefined,
+                            backgroundColor: outlineOnly ? 'transparent' : spec.backgroundColor ?? 'transparent',
                             transform: `translateY(${spec.translateYEm}em) rotate(${spec.rotateDeg}deg) scale(${spec.scale})`,
-                            textShadow: outlineOnly || hollow ? 'none' : textShadow,
-                            filter,
+                            textShadow: !hollow && shadowList.length ? shadowList.join(', ') : 'none',
+                            filter: hollow && shadowList.length ? shadowList.map(shadow => `drop-shadow(${shadow})`).join(' ') : undefined,
                             borderRadius: spec.borderRadiusEm == null ? undefined : `${spec.borderRadiusEm}em`,
-                            WebkitTextStroke: stroke ? `${strokeWidth}em ${stroke}` : undefined,
+                            WebkitTextStroke: stroke ? `${stroke.widthEm}em ${stroke.color}` : undefined,
                             paintOrder: stroke ? 'stroke fill' : undefined,
                           }}
                           className={`w border-0 ${index === clock.index ? 'on' : ''}`}
@@ -227,7 +210,6 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
         ref={overlayRef}
         aria-hidden={ariaHidden}
         data-testid={onEdit ? 'caption-overlay' : undefined}
-        data-contextual={contextual || undefined}
         className={overlayClass}
         style={overlayStyle}
       >

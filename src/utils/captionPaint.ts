@@ -1,0 +1,107 @@
+import type { WordVisualSpec } from './captions.ts';
+
+interface CaptionShadow {
+  color: string;
+  blurEm: number;
+  offsetXEm?: number;
+  offsetYEm?: number;
+}
+
+interface CaptionStroke {
+  color: string;
+  widthEm: number;
+}
+
+export const CAPTION_DEPTH_OUTLINE = {
+  stroke: { color: '#ffffffe6', widthEm: 0.042 },
+  shadows: [{ color: '#000c', offsetYEm: 0.035, blurEm: 0.05 }],
+};
+
+const SOFT_SHADOW = [{ color: '#000d', blurEm: 0.22, offsetYEm: 0.07 }];
+const OUTLINE = { color: '#000000', widthEm: 0.086 };
+const HEAVY_OUTLINE = { ...OUTLINE, widthEm: 0.12 };
+const HEX_COLOR = /^#[\da-f]{6}$/i;
+
+export function isLightColor(hex: string): boolean {
+  if (!HEX_COLOR.test(hex)) return false;
+  const linear = (channel: number) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  const [red, green, blue] = [1, 3, 5].map(index => linear(parseInt(hex.slice(index, index + 2), 16) / 255));
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.179;
+}
+
+export function getCaptionContrastInk(backgroundColor: string): string {
+  return isLightColor(backgroundColor) ? '#111111' : '#ffffff';
+}
+
+export function getCaptionGlow(color: string): CaptionShadow[] {
+  const hex = HEX_COLOR.test(color);
+  return [
+    { color: '#000b', blurEm: 0.10, offsetYEm: 0.04 },
+    { color: hex ? `${color}66` : color, blurEm: 0.42 },
+    { color: hex ? `${color}d9` : color, blurEm: 0.15 },
+  ];
+}
+
+export function getCaptionWordPaint(spec: WordVisualSpec, ink: string = spec.color) {
+  const stroke = spec.outlineColor ? { color: spec.outlineColor, widthEm: spec.outlineWidthEm ?? 0.1 }
+    : spec.shadowMode === 'heavy-outline' ? HEAVY_OUTLINE
+      : spec.shadowMode === 'outline' || spec.shadowMode === 'neon' ? OUTLINE : undefined;
+  let shadows: readonly CaptionShadow[] = [];
+  if (ink === 'transparent' && stroke) {
+    shadows = CAPTION_DEPTH_OUTLINE.shadows;
+  } else if (spec.shadowMode === 'soft' || spec.shadowMode === 'heavy-outline') {
+    shadows = SOFT_SHADOW;
+  } else if (spec.shadowMode === 'glow' || spec.shadowMode === 'neon') {
+    shadows = getCaptionGlow(ink);
+  }
+  if (spec.glitchOffsetEm) {
+    shadows = [
+      ...shadows,
+      { color: '#ff2d55b8', blurEm: 0, offsetXEm: -spec.glitchOffsetEm },
+      { color: '#22d3eab8', blurEm: 0, offsetXEm: spec.glitchOffsetEm },
+    ];
+  }
+  return { stroke, shadows };
+}
+
+export function captionShadowCss(shadow: CaptionShadow): string {
+  return `${shadow.offsetXEm ?? 0}em ${shadow.offsetYEm ?? 0}em ${shadow.blurEm}em ${shadow.color}`;
+}
+
+export function drawCaptionText(
+  ctx: CanvasRenderingContext2D, text: string, px: number, ink: string,
+  { stroke, shadows }: { stroke?: CaptionStroke; shadows: readonly CaptionShadow[] },
+) {
+  const drawStroke = () => {
+    if (!stroke) return;
+    ctx.lineWidth = px * stroke.widthEm;
+    ctx.strokeStyle = stroke.color;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(text, 0, 0);
+  };
+  const drawFill = () => {
+    ctx.fillStyle = ink;
+    ctx.fillText(text, 0, 0);
+  };
+
+  if (shadows.length) {
+    const { a, b, c, d, e, f } = ctx.getTransform();
+    const pixelEmX = px * Math.hypot(a, b);
+    const pixelEmY = px * Math.hypot(c, d);
+    const offset = ctx.canvas.width * 2;
+    ctx.save();
+    // The glyph is outside the frame, so each pass adds only its shadow.
+    ctx.setTransform(a, b, c, d, e - offset, f);
+    for (const shadow of shadows) {
+      ctx.shadowColor = shadow.color;
+      ctx.shadowBlur = Math.sqrt(pixelEmX * pixelEmY) * shadow.blurEm;
+      ctx.shadowOffsetX = offset + pixelEmX * (shadow.offsetXEm ?? 0);
+      ctx.shadowOffsetY = pixelEmY * (shadow.offsetYEm ?? 0);
+      if (ink === 'transparent') drawStroke();
+      else drawFill();
+    }
+    ctx.restore();
+  }
+  drawStroke();
+  if (ink !== 'transparent') drawFill();
+}

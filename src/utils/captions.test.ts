@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ALLOWED_STYLES } from '../lib/validation';
+import { getCaptionGlow, getCaptionWordPaint } from './captionPaint';
 import {
   buildSrt,
   captionsFromSegments,
@@ -28,7 +29,6 @@ import {
   getCaptionFit,
   getCaptionFrameFit,
   getCaptionFontStack,
-  getCaptionGlow,
   getCaptionPlacement,
   getCaptionPresetStyle,
   getCaptionTimelineLayout,
@@ -674,7 +674,7 @@ test('long cues turn into timed phrases of at most two rows, with a compact tail
   assert.equal(getActiveCaptionPage(layout, getActiveWordIndex(cue, 8.8)), layout.pages[1]);
 });
 
-test('context color follows an exact spoken occurrence and survives draft storage and splitting', () => {
+test('Contrast Cut follows an exact spoken occurrence and survives draft storage and splitting', () => {
   const cue = {
     id: 'context', start: 0, end: 3, text: 'Value means value.',
     keyWords: storeCaptionEmphasis('Value means value.', [{ index: 2, role: 'positive' }]),
@@ -685,12 +685,12 @@ test('context color follows an exact spoken occurrence and survives draft storag
   };
   const looks = CURATED_PRESET_PACKS.filter(look => look.intent === 'context');
   assert.equal(looks.length, 10);
-  const focus = getCaptionPresetStyle(looks[0]);
-  const layout = createCaptionLayout(cue, focus, 20, measureCaptionTestText);
+  const config = getCaptionPresetStyle(looks.find(look => look.id === 'pack-contrast-cut')!);
+  const layout = createCaptionLayout(cue, config, 20, measureCaptionTestText);
   assert.deepEqual([...layout.emphasis], [[2, 'positive']]);
   const colorAt = (time: number, index: number) => {
     const clock = getCaptionWordClock(cue, time);
-    return getWordVisualSpec({ ...focus, word: cue.text.split(' ')[index], wordIndex: index,
+    return getWordVisualSpec({ ...config, word: cue.text.split(' ')[index], wordIndex: index,
       activeWordIndex: clock.index, wordElapsedSec: clock.elapsed, emphasisRole: layout.emphasis.get(index),
     }).color;
   };
@@ -700,7 +700,7 @@ test('context color follows an exact spoken occurrence and survives draft storag
   assert.equal(colorAt(2.2, 1), '#ffffff');
 
   const draft = { projectTitle: 'Context', aspect: 'r916', language: 'en-US', loopClip: false,
-    styleConfig: focus, captions: [cue], updatedAt: 0 } as const;
+    styleConfig: config, captions: [cue], updatedAt: 0 } as const;
   const restored = parseStudioDraft(serializeStudioDraft({ ...draft, captions: [cue] }))!.captions[0];
   assert.deepEqual(getCaptionEmphasis(restored), [{ index: 2, role: 'positive' }]);
   const [first, second] = splitCaption(restored)!;
@@ -712,20 +712,37 @@ test('context color follows an exact spoken occurrence and survives draft storag
   assert.deepEqual(getCaptionEmphasis({ ...cue, text: 'New words here.' }, false), []);
 });
 
-test('Focus Cut keeps the same glow on every visible word for the whole phrase', () => {
+test('Focus Cut shows key colors and steady glow from the first visible frame', () => {
   const focus = getCaptionPresetStyle(CURATED_PRESET_PACKS.find(look => look.id === 'pack-focus-cut')!);
   const phrase = ['The', 'lesson', 'stays'];
   const renderAtWord = (activeWordIndex: number) => phrase.map((word, index) => getWordVisualSpec({
     ...focus, word, wordIndex: index, activeWordIndex, wordElapsedSec: 0.12, emphasisRole: index === 1 ? 'key' : undefined,
   }));
   const [before, on, after] = [0, 1, 2].map(renderAtWord);
-  assert.deepEqual(before.map(spec => spec.color), ['#ffffff', '#ffffff', '#ffffff']);
-  assert.deepEqual(on.map(spec => spec.color), ['#ffffff', focus.accentColor, '#ffffff']);
+  assert.deepEqual(before.map(spec => spec.color), ['#ffffff', focus.accentColor, '#ffffff']);
+  assert.deepEqual(on, before);
   assert.deepEqual(after, on);
   assert.ok([...before, ...on, ...after].every(spec => spec.shadowMode === 'glow' && !spec.isHidden));
-  assert.deepEqual(getCaptionGlow(before[1].color).map(shadow => shadow.blurEm), getCaptionGlow(on[1].color).map(shadow => shadow.blurEm));
-  assert.match(getCaptionGlow(before[1].color)[2].color, /^#ffffff/);
-  assert.ok(getCaptionGlow(on[1].color)[2].color.startsWith(focus.accentColor));
+  assert.deepEqual(getCaptionGlow(before[0].color).map(shadow => shadow.blurEm), getCaptionGlow(before[1].color).map(shadow => shadow.blurEm));
+  assert.match(getCaptionGlow(before[0].color)[2].color, /^#ffffff/);
+  assert.ok(getCaptionGlow(before[1].color)[2].color.startsWith(focus.accentColor));
+});
+
+test('caption badges respect the chosen accent and outlines use a common paint specification', () => {
+  const active = { word: 'color', wordIndex: 0, activeWordIndex: 0, accentColor: '#20202a' };
+  for (const style of ['st-karaoke', 'st-classic'] as const) {
+    const spec = getWordVisualSpec({ ...active, style, revealMode: 'karaoke' });
+    assert.equal(spec.backgroundColor, active.accentColor);
+    assert.equal(spec.color, '#ffffff');
+    assert.equal(getCaptionWordPaint(spec).stroke, undefined);
+    assert.deepEqual(getCaptionWordPaint(spec).shadows, []);
+  }
+  const contrast = getWordVisualSpec({ ...active, style: 'st-classic', revealMode: 'spotlight', effect: 'maskSlide' });
+  assert.equal(contrast.backgroundColor, null);
+  assert.equal(contrast.color, '#ffffff');
+
+  const rim = getWordVisualSpec({ ...active, style: 'st-hormozi', revealMode: 'flash' });
+  assert.deepEqual(getCaptionWordPaint(rim).stroke, { color: '#000000', widthEm: 0.12 });
 });
 
 test('local emphasis reads figures and nearby negation without coloring filler words', () => {
