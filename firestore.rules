@@ -33,8 +33,20 @@ service cloud.firestore {
       return v is string && v in [
         'st-minimal', 'st-editorial', 'st-cinema', 'st-classic',
         'st-font-switch', 'st-font-snap', 'st-kinetic-mix', 'st-typewriter',
-        'st-hormozi', 'st-highlight', 'st-pop', 'st-cycle', 'st-karaoke', 'st-bounce', 'st-neon', 'st-behind-subject', 'st-hero-moment'
+        'st-hormozi', 'st-highlight', 'st-pop', 'st-cycle', 'st-karaoke', 'st-bounce', 'st-neon',
+        'st-behind-subject', 'st-hero-moment', 'st-headline-stack'
       ];
+    }
+
+    function isValidHeadline(v) {
+      let fields = ['supportColor', 'size', 'glow', 'spread', 'stroke', 'shadow'];
+      return v is map
+        && v.keys().hasAll(fields) && v.keys().hasOnly(fields)
+        && isValidHexColor(v.supportColor)
+        && v.size is int && v.size >= 140 && v.size <= 280
+        && v.glow is int && v.glow >= 0 && v.glow <= 100
+        && v.spread is int && v.spread >= 15 && v.spread <= 75
+        && v.stroke is bool && v.shadow is bool;
     }
 
     function isValidFontFamily(v) {
@@ -88,7 +100,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'ownerId', 'name', 'style', 'position', 'accentColor', 'fontSize', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'ownerId', 'name', 'style', 'fontFamily', 'position', 'accentColor', 'fontSize', 'wordSpacing',
-          'revealMode', 'effect', 'wordsPerPage', 'pageLayout', 'spotlightAuto', 'blendMode',
+          'revealMode', 'effect', 'wordsPerPage', 'pageLayout', 'spotlightAuto', 'blendMode', 'headline',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -107,6 +119,7 @@ service cloud.firestore {
         && (!('pageLayout' in data) || isValidPageLayout(data.pageLayout))
         && (!('spotlightAuto' in data) || data.spotlightAuto is bool)
         && (!('blendMode' in data) || isValidBlendMode(data.blendMode))
+        && (!('headline' in data) || (data.style == 'st-headline-stack' && isValidHeadline(data.headline)))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -120,7 +133,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'aspectRatio', 'duration', 'trimStart', 'trimEnd',
           'language', 'style', 'fontFamily', 'position', 'accentColor', 'fontSize', 'wordSpacing',
-          'revealMode', 'effect', 'wordsPerPage', 'pageLayout', 'spotlightAuto', 'blendMode',
+          'revealMode', 'effect', 'wordsPerPage', 'pageLayout', 'spotlightAuto', 'blendMode', 'headline',
           'audioCleanEnabled', 'captionsCount', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -144,6 +157,7 @@ service cloud.firestore {
         && (!('pageLayout' in data) || isValidPageLayout(data.pageLayout))
         && (!('spotlightAuto' in data) || data.spotlightAuto is bool)
         && (!('blendMode' in data) || isValidBlendMode(data.blendMode))
+        && (!('headline' in data) || (data.style == 'st-headline-stack' && isValidHeadline(data.headline)))
         && data.audioCleanEnabled is bool
         && (data.captionsCount is int || data.captionsCount is float) && data.captionsCount >= 0 && data.captionsCount <= 5000
         && data.createdAt is timestamp
@@ -219,7 +233,7 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/users/$(userId))
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'style', 'fontFamily', 'position', 'accentColor', 'fontSize', 'wordSpacing',
-            'revealMode', 'effect', 'wordsPerPage', 'pageLayout', 'spotlightAuto', 'blendMode',
+            'revealMode', 'effect', 'wordsPerPage', 'pageLayout', 'spotlightAuto', 'blendMode', 'headline',
             'updatedAt'
           ]);
         allow delete: if isVerified()
@@ -253,13 +267,13 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'aspectRatio', 'duration', 'trimStart', 'trimEnd', 'language', 'audioCleanEnabled', 'captionsCount', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly([
             'style', 'fontFamily', 'position', 'accentColor', 'fontSize', 'wordSpacing',
-            'revealMode', 'effect', 'wordsPerPage', 'pageLayout', 'spotlightAuto', 'blendMode',
+            'revealMode', 'effect', 'wordsPerPage', 'pageLayout', 'spotlightAuto', 'blendMode', 'headline',
             'updatedAt'
           ])
           || incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'aspectRatio', 'duration', 'trimStart', 'trimEnd', 'language',
             'style', 'fontFamily', 'position', 'accentColor', 'fontSize', 'wordSpacing',
-            'revealMode', 'effect', 'wordsPerPage', 'pageLayout', 'spotlightAuto', 'blendMode',
+            'revealMode', 'effect', 'wordsPerPage', 'pageLayout', 'spotlightAuto', 'blendMode', 'headline',
             'audioCleanEnabled', 'captionsCount', 'updatedAt'
           ])
         );

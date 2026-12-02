@@ -18,7 +18,7 @@ export interface GalleryTemplate {
 }
 
 const preferredLooks = [
-  'pack-focus-cut', 'pack-depth-headline', 'pack-editorial-accent',
+  'pack-focus-cut', 'pack-headline-stack', 'pack-depth-headline', 'pack-editorial-accent',
   'pack-broadcast', 'pack-field-notes', 'pack-candy-wave', 'pack-type-remix',
   'pack-signal-highlight', 'pack-press-card', 'pack-heavy-outline',
   'pack-conversation', 'pack-spotlight', 'pack-marker-mix', 'pack-comic-beat',
@@ -31,7 +31,7 @@ function lookPriority(id: string) {
 }
 
 export const galleryTemplates: GalleryTemplate[] = [
-  ...CAPTION_STYLE_CATALOG.filter(({ id }) => id !== 'st-behind-subject' && id !== 'st-hero-moment').map((entry): GalleryTemplate => ({
+  ...CAPTION_STYLE_CATALOG.filter(({ id }) => id !== 'st-behind-subject' && id !== 'st-hero-moment' && id !== 'st-headline-stack').map((entry): GalleryTemplate => ({
     id: entry.id,
     title: entry.label,
     category: entry.category,

@@ -9,6 +9,7 @@ import type {
   RevealMode,
   WordsPerPage,
 } from '../utils/captions';
+import { readHeadlineSettings, type HeadlineSettings } from '../utils/headlineStack';
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 export const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
@@ -43,6 +44,7 @@ export const ALLOWED_STYLES: readonly CaptionStyle[] = [
   'st-neon',
   'st-behind-subject',
   'st-hero-moment',
+  'st-headline-stack',
 ];
 export const ALLOWED_FONTS: readonly CaptionFont[] = [
   'manrope',
@@ -137,6 +139,7 @@ export interface ProjectPayload {
   pageLayout?: PageLayoutMode;
   spotlightAuto?: boolean;
   blendMode?: CaptionBlendMode;
+  headline?: HeadlineSettings;
   audioCleanEnabled: boolean;
   captionsCount: number;
 }
@@ -168,6 +171,7 @@ export interface PresetPayload {
   pageLayout?: PageLayoutMode;
   spotlightAuto?: boolean;
   blendMode?: CaptionBlendMode;
+  headline?: HeadlineSettings;
 }
 
 export function validateProjectPayload(p: unknown): { valid: boolean; reason?: string } {
@@ -194,6 +198,7 @@ export function validateProjectPayload(p: unknown): { valid: boolean; reason?: s
     'pageLayout',
     'spotlightAuto',
     'blendMode',
+    'headline',
     'audioCleanEnabled',
     'captionsCount',
   ]);
@@ -267,6 +272,9 @@ export function validateProjectPayload(p: unknown): { valid: boolean; reason?: s
     !ALLOWED_BLEND_MODES.includes(record.blendMode as CaptionBlendMode)
   ) {
     return { valid: false, reason: 'Invalid blendMode' };
+  }
+  if (record.headline !== undefined && (record.style !== 'st-headline-stack' || !readHeadlineSettings(record.headline))) {
+    return { valid: false, reason: 'Invalid headline settings' };
   }
   if (typeof record.audioCleanEnabled !== 'boolean') {
     return { valid: false, reason: 'Invalid audioCleanEnabled' };

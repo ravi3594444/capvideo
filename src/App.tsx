@@ -92,8 +92,8 @@ const ADVANCED_TABS = [
 ] as const;
 
 const INSPECTOR_TABS = [...WORKFLOW_TABS, ...ADVANCED_TABS];
-const INSPECTOR_MIN_WIDTH = 310;
-const DEFAULT_INSPECTOR_WIDTH = 360;
+const INSPECTOR_MIN_WIDTH = 326;
+const DEFAULT_INSPECTOR_WIDTH = 388;
 
 function getInitialView(): AppView {
   if (typeof window === 'undefined') return 'landing';
@@ -138,7 +138,7 @@ function StudioApp() {
   const [workspaceWidth, setWorkspaceWidth] = useState(0);
   const [preferredInspectorWidth, setPreferredInspectorWidth] = useState<number>();
   const maxInspectorWidth = workspaceWidth ? Math.max(INSPECTOR_MIN_WIDTH, Math.min(570, Math.round(workspaceWidth * .43))) : 570;
-  const defaultInspectorWidth = workspaceWidth ? Math.max(330, Math.min(420, Math.round(workspaceWidth * .28))) : DEFAULT_INSPECTOR_WIDTH;
+  const defaultInspectorWidth = workspaceWidth ? Math.max(346, Math.min(454, Math.round(workspaceWidth * .29))) : DEFAULT_INSPECTOR_WIDTH;
   const inspectorWidth = Math.max(INSPECTOR_MIN_WIDTH, Math.min(maxInspectorWidth, preferredInspectorWidth ?? defaultInspectorWidth));
 
   useLayoutEffect(() => {
@@ -699,6 +699,7 @@ function StudioApp() {
           pageLayout: styleConfig.pageLayout,
           spotlightAuto: styleConfig.spotlightAuto,
           blendMode: styleConfig.blendMode,
+          headline: styleConfig.headline,
           audioCleanEnabled: improveAudio,
         },
         captions
@@ -812,6 +813,7 @@ function StudioApp() {
         pageLayout: proj.pageLayout || DEFAULT_STYLE_CONFIG.pageLayout,
         spotlightAuto: proj.spotlightAuto ?? true,
         blendMode: proj.blendMode || 'normal',
+        headline: proj.headline,
       });
       setImproveAudio(proj.audioCleanEnabled);
       setDuration(proj.duration);
@@ -894,23 +896,6 @@ function StudioApp() {
                     </p>
                   </div>
                 </div>
-                <nav className="workspace-workflow" aria-label="Editing workflow">
-                  {WORKFLOW_TABS.filter(({ id }) => id !== 'export').map(({ id, label, Icon }) => (
-                    <button
-                      key={id}
-                      id={`inspector-tab-${id}`}
-                      type="button"
-                      disabled={videoExporting}
-                      aria-current={id === inspectorTab ? 'true' : undefined}
-                      aria-controls={`inspector-panel-${id}`}
-                      onClick={() => handleInspectorTabChange(id)}
-                      className="workspace-tool"
-                    >
-                      <Icon size={17} aria-hidden="true" />
-                      {label}
-                    </button>
-                  ))}
-                </nav>
                 <div className="workspace-project-actions">
                   <details className="workspace-tools-menu" inert={videoExporting} onKeyDown={(event) => {
                     if (event.key !== 'Escape' || !event.currentTarget.open) return;
@@ -988,7 +973,7 @@ function StudioApp() {
                       captions={captions}
                       styleConfig={stageStyleConfig}
                       stylePreviewCue={previewStyleState ? stylePreviewCue : null}
-                      previewLabel={previewStyleState?.label ?? null}
+                      previewLabel={isCompact ? previewStyleState?.label ?? null : null}
                       improveAudio={improveAudio}
                       noiseStrength={noiseStrength}
                       audioMeterPct={audioMeterPct}
@@ -1094,6 +1079,23 @@ function StudioApp() {
                 <div className="workspace-inspector" id="studio-inspector">
                   <header className="workspace-inspector-heading">
                     <h2 id="workspace-inspector-title">{INSPECTOR_TABS.find(({ id }) => id === inspectorTab)?.label}</h2>
+                    <nav className="workspace-workflow" aria-label="Editing workflow">
+                      {WORKFLOW_TABS.filter(({ id }) => id !== 'export').map(({ id, label, Icon }) => (
+                        <button
+                          key={id}
+                          id={`inspector-tab-${id}`}
+                          type="button"
+                          disabled={videoExporting}
+                          aria-current={id === inspectorTab ? 'true' : undefined}
+                          aria-controls={`inspector-panel-${id}`}
+                          onClick={() => handleInspectorTabChange(id)}
+                          className="workspace-tool"
+                        >
+                          <Icon size={16} aria-hidden="true" />
+                          {label}
+                        </button>
+                      ))}
+                    </nav>
                     {inspectorTab === 'captions' && captions.length > 0 && <span className="workspace-cue-count">{captions.length} {captions.length === 1 ? 'cue' : 'cues'}</span>}
                   </header>
 
@@ -1139,6 +1141,7 @@ function StudioApp() {
                       previewConfig={previewStyleState?.config ?? null}
                       previewLabel={previewStyleState?.label ?? null}
                       sampleCue={stylePreviewCue}
+                      videoInView={!isCompact && Boolean(videoUrl)}
                       analyzingEmphasis={analyzingEmphasis}
                       emphasisStatus={emphasisStatus}
                       canAnalyzeEmphasis={hasCaptionText}
@@ -1174,6 +1177,7 @@ function StudioApp() {
                           pageLayout: styleConfig.pageLayout,
                           spotlightAuto: styleConfig.spotlightAuto,
                           blendMode: styleConfig.blendMode,
+                          headline: styleConfig.headline,
                         });
                       }}
                       onDeletePreset={async (presetId) => {
@@ -1236,6 +1240,7 @@ function StudioApp() {
                 <div className="editor-timeline" data-empty={!videoUrl && captions.length === 0}>
                   <StudioTimelineBar
                     videoLoaded={Boolean(videoUrl)}
+                    videoName={videoFile?.name}
                     duration={duration}
                     currentTime={currentTime}
                     trimStart={trimStart}

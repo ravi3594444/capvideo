@@ -10,7 +10,6 @@ import {
   getCaptionFrameFit,
   getCaptionPlacement,
   getCaptionWordClock,
-  getDepthRowAppearance,
   getPreviousCaptionPage,
   getWordVisualSpec,
   isNegativeEmphasisWord,
@@ -72,7 +71,8 @@ function snapshotVideo(video: HTMLVideoElement, target: CanvasRenderingContext2D
 
 async function loadCaptionFonts(captions: CaptionCue[], config: StyleConfig) {
   const fonts = new Set<string>();
-  const glyphs = [...new Set(captions.map(cue => cue.text).join(''))].join('');
+  const text = captions.map(cue => cue.text).join('');
+  const glyphs = [...new Set(config.style === 'st-headline-stack' ? text + text.toUpperCase() : text)].join('');
   if (!glyphs) return;
   for (const wordIndex of [0, 1]) {
     for (const activeWordIndex of [wordIndex - 1, wordIndex, wordIndex + 1]) {
@@ -273,7 +273,7 @@ export async function exportBurnedInWebM(
   const effectiveReveal = resolveEffectiveReveal(styleConfig);
   const effectiveEffect = resolveEffectiveEffect(styleConfig);
   const spotlightAuto = styleConfig.spotlightAuto ?? true;
-  const pageLayout = styleConfig.pageLayout ?? 'replace';
+  const pageLayout = styleConfig.style === 'st-headline-stack' ? 'replace' : styleConfig.pageLayout ?? 'replace';
   const containerSpec = getCaptionContainerSpec(styleConfig.style, effectiveEffect, styleConfig.accentColor);
   const safeWidth = canvas.width * CAPTION_LAYOUT.safeWidth;
   const placement = getCaptionPlacement(styleConfig);
@@ -368,9 +368,8 @@ export async function exportBurnedInWebM(
       }
 
       let rowTop = previousHeight + backdropPadY;
-      for (const [rowIndex, row] of rows.entries()) {
-        const depth = getDepthRowAppearance(styleConfig, rowIndex);
-        const px = fontPx * depth.scale;
+      for (const row of rows) {
+        const px = fontPx * row.scale;
         const wordGapPx = px * clampWordSpacing(styleConfig.wordSpacing);
         let cursor = -row.width * fontPx / 2;
         for (const { word, index, width } of row.words) {
@@ -378,12 +377,10 @@ export async function exportBurnedInWebM(
           cursor += width * px + wordGapPx;
           const y = rowTop + row.height * fontPx / 2;
           const spec = getWordVisualSpec({
-            style: styleConfig.style,
-            fontFamily: styleConfig.fontFamily,
+            ...styleConfig,
             word,
             wordIndex: index,
             activeWordIndex: on,
-            accentColor: styleConfig.accentColor,
             revealMode: effectiveReveal,
             effect: effectiveEffect,
             cueElapsedSec: cueElapsed,
@@ -392,12 +389,12 @@ export async function exportBurnedInWebM(
             wordDurationSec,
             isSpotlightKey: layout.emphasis.has(index),
             emphasisRole: layout.emphasis.get(index),
-            isHeadlineWord: index === layout.headlineIndex,
+            isHeadlineWord: row.headline || index === layout.headlineIndex,
             isNegative: isNegativeEmphasisWord(word),
             currentTimeSec: currentTime,
           });
           if (spec.isHidden) continue;
-          const color = depth.color ?? spec.color;
+          const color = row.color ?? spec.color;
           const padding = px * CAPTION_LAYOUT.wordPadding;
 
           ctx.save();

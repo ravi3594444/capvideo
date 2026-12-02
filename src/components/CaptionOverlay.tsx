@@ -9,7 +9,6 @@ import {
   getCaptionFrameFit,
   getCaptionPlacement,
   getCaptionWordClock,
-  getDepthRowAppearance,
   getPreviousCaptionPage,
   getWordVisualSpec,
   isNegativeEmphasisWord,
@@ -85,7 +84,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
   const revealMode = resolveEffectiveReveal(config);
   const contextual = usesContextEmphasis(config.style, revealMode);
   const container = getCaptionContainerSpec(config.style, effect, config.accentColor);
-  const previousText = layout && page && revealMode !== 'pop' && config.pageLayout === 'stack'
+  const previousText = layout && page && revealMode !== 'pop' && config.pageLayout === 'stack' && config.style !== 'st-headline-stack'
     ? getPreviousCaptionPage(layout.current, page, layout.previous)
     : '';
   const boxWidth = page
@@ -132,13 +131,13 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
             borderRadius: container.hasFullLineBackdrop ? `${container.backdropRadiusEm}em` : undefined,
           }}
         >
-          {page.rows.map((row, rowIndex) => {
-            const depth = getDepthRowAppearance(config, rowIndex);
+          {page.rows.map((row) => {
             return (
               <span
-                key={row.words[0].index}
+                key={`${row.words[0].index}_${Boolean(row.headline)}`}
                 className="cap-row"
-                style={{ fontSize: `${depth.scale}em`, height: `${row.height / depth.scale}em`, gap: `${clampWordSpacing(config.wordSpacing)}em` }}
+                data-caption-row={row.headline ? 'headline' : undefined}
+                style={{ fontSize: `${row.scale}em`, height: `${row.height / row.scale}em`, gap: `${clampWordSpacing(config.wordSpacing)}em` }}
               >
                 {row.words.map(({ word, index, width }) => {
                   const spec = getWordVisualSpec({
@@ -154,11 +153,11 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                     wordDurationSec: clock.duration,
                     isSpotlightKey: layout.current.emphasis.has(index),
                     emphasisRole: layout.current.emphasis.get(index),
-                    isHeadlineWord: index === layout.current.headlineIndex,
+                    isHeadlineWord: row.headline || index === layout.current.headlineIndex,
                     isNegative: isNegativeEmphasisWord(word),
                     currentTimeSec: currentTime,
                   });
-                  const color = outlineOnly ? 'transparent' : depth.color ?? spec.color;
+                  const color = outlineOnly ? 'transparent' : row.color ?? spec.color;
                   const { stroke, shadows } = outlineOnly ? CAPTION_DEPTH_OUTLINE : getCaptionWordPaint(spec, color);
                   const hollow = color === 'transparent';
                   const shadowList = [...shadows].reverse().map(captionShadowCss);

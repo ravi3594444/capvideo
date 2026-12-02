@@ -54,6 +54,15 @@ export function getCaptionWordPaint(spec: WordVisualSpec, ink: string = spec.col
   } else if (spec.shadowMode === 'glow' || spec.shadowMode === 'neon') {
     shadows = getCaptionGlow(ink);
   }
+  if (spec.glow && HEX_COLOR.test(ink)) {
+    const { strength, spread } = spec.glow;
+    const tint = (opacity: number) => `${ink}${Math.round(255 * strength * opacity).toString(16).padStart(2, '0')}`;
+    shadows = [
+      ...shadows,
+      { color: tint(0.52), blurEm: spread * 1.25 },
+      { color: tint(0.92), blurEm: spread * 0.38 },
+    ];
+  }
   if (spec.glitchOffsetEm) {
     shadows = [
       ...shadows,

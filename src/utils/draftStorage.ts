@@ -20,6 +20,7 @@ import {
   type StyleConfig,
   type WordsPerPage,
 } from './captions';
+import { readHeadlineSettings } from './headlineStack';
 
 const RECENT_DRAFTS_KEY = 'caption-lite:recent-drafts:v1';
 const LEGACY_DRAFT_ID = 'legacy-studio-draft';
@@ -153,6 +154,7 @@ export function parseStudioDraft(raw: string | null): StudioDraft | null {
         rawStyle && VALID_BLEND_MODES.has(rawStyle.blendMode as CaptionBlendMode)
           ? (rawStyle.blendMode as CaptionBlendMode)
           : DEFAULT_STYLE_CONFIG.blendMode,
+      ...(rawStyle?.style === 'st-headline-stack' && { headline: readHeadlineSettings(rawStyle.headline) }),
     };
 
     return {

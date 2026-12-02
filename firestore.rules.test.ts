@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { validateCaptionPayload, validateProjectPayload } from './src/lib/validation';
+import { DEFAULT_HEADLINE_SETTINGS } from './src/utils/headlineStack';
 
 const validProject = {
   id: 'proj_123',
@@ -75,6 +76,10 @@ test('Dirty Dozen schema validation rejects shadow fields, ID poisoning, and inv
   );
   assert.equal(validateProjectPayload({ ...validProject, wordSpacing: 4.5 }).valid, false);
   assert.equal(validateProjectPayload({ ...validProject, revealMode: 'bogus' }).valid, false);
+  const headline = { ...validProject, style: 'st-headline-stack', headline: DEFAULT_HEADLINE_SETTINGS };
+  assert.equal(validateProjectPayload(headline).valid, true);
+  assert.equal(validateProjectPayload({ ...headline, headline: { ...headline.headline, size: 500 } }).valid, false);
+  assert.equal(validateProjectPayload({ ...headline, style: 'st-minimal' }).valid, false);
   assert.equal(validateCaptionPayload({ ...validCaption, keyWords: ['espresso', '$5'] }).valid, true);
   assert.equal(validateCaptionPayload({ ...validCaption, keyWords: Array(45).fill('a') }).valid, false);
 });

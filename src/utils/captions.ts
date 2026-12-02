@@ -1,6 +1,7 @@
 import { getCaptionWords, validateEmphasis, type CaptionEmphasis, type EmphasisRole } from '../../shared/captionEmphasis.ts';
 import { CONTEXT_PRESET_PACKS, getContextWordSpec, usesContextEmphasis } from './contextLooks.ts';
 import { getCaptionContrastInk, isLightColor } from './captionPaint.ts';
+import { DEFAULT_HEADLINE_SETTINGS, type HeadlineSettings } from './headlineStack.ts';
 
 export type AspectRatio = 'r916' | 'r11' | 'r169';
 export type CaptionStyle =
@@ -20,7 +21,8 @@ export type CaptionStyle =
   | 'st-bounce'
   | 'st-neon'
   | 'st-behind-subject'
-  | 'st-hero-moment';
+  | 'st-hero-moment'
+  | 'st-headline-stack';
 
 export type CaptionFont = 'manrope' | 'system' | 'editorial' | 'impact' | 'mono';
 export type CaptionPosition = 'pos-bottom' | 'pos-third' | 'pos-centre';
@@ -74,6 +76,7 @@ export interface StyleConfig {
   pageLayout?: PageLayoutMode;
   spotlightAuto?: boolean;
   blendMode?: CaptionBlendMode;
+  headline?: HeadlineSettings;
 }
 
 export const TEXT_HEIGHT = { min: 60, max: 180, normal: 100 };
@@ -235,6 +238,16 @@ export const CAPTION_STYLE_CATALOG: CaptionStyleMeta[] = [
     defaultReveal: 'flash',
     defaultEffect: 'none',
     defaultFont: 'manrope',
+  },
+  {
+    id: 'st-headline-stack',
+    category: 'creator',
+    label: 'Headline Stack',
+    desc: 'A bold keyword above the spoken line',
+    noBackground: true,
+    defaultReveal: 'spotlight',
+    defaultEffect: 'maskSlide',
+    defaultFont: 'impact',
   },
   {
     id: 'st-minimal',
@@ -764,11 +777,15 @@ export function getCaptionBlockMotion(
 }
 
 export function resolveEffectiveReveal(config: StyleConfig): RevealMode {
+  if (config.style === 'st-headline-stack') return 'spotlight';
   if (config.revealMode) return config.revealMode;
   return CAPTION_STYLE_CATALOG.find((s) => s.id === config.style)?.defaultReveal ?? 'karaoke';
 }
 
 export function resolveEffectiveEffect(config: StyleConfig): EntranceEffect {
+  if (config.style === 'st-headline-stack') {
+    return config.effect === 'none' || config.effect === 'fadeIn' ? config.effect : 'maskSlide';
+  }
   if (config.effect) return config.effect;
   return CAPTION_STYLE_CATALOG.find((s) => s.id === config.style)?.defaultEffect ?? 'scaleUp';
 }
@@ -1191,6 +1208,7 @@ export interface WordVisualSpec {
   isHidden?: boolean;
   outlineColor?: string;
   outlineWidthEm?: number;
+  glow?: { strength: number; spread: number };
   borderRadiusEm?: number;
 }
 
@@ -1214,6 +1232,7 @@ function scrambleString(word: string, revealRatio: number, seed: number): string
 
 export function getWordVisualSpec(opts: {
   style: CaptionStyle;
+  headline?: HeadlineSettings;
   fontFamily?: CaptionFont;
   word: string;
   wordIndex: number;
@@ -1262,6 +1281,30 @@ export function getWordVisualSpec(opts: {
   const serifFont = '"Playfair Display", Georgia, serif';
   const impactFont = '"Oswald", Impact, sans-serif';
   const monoFont = '"JetBrains Mono", ui-monospace, monospace';
+
+  if (style === 'st-headline-stack') {
+    const { supportColor, glow, spread, stroke, shadow } = opts.headline ?? DEFAULT_HEADLINE_SETTINGS;
+    const progress = Math.max(0, Math.min(1, cueElapsedSec / Math.min(0.22, cueDurationSec * 0.4)));
+    const remaining = (1 - progress) ** 3;
+    const title = word.replace(/^[\p{Ps}\p{Pi}"']+|[\p{Pe}\p{Pf}.,!?…;:"']+$/gu, '') || word;
+    return {
+      displayText: isHeadlineWord ? title.toUpperCase() : word,
+      fontCss: isHeadlineWord ? baseFont : getCaptionFontStack('manrope'),
+      fontWeight: isHeadlineWord ? 700 : 720,
+      fontStyle: 'normal',
+      color: isHeadlineWord ? accentColor : supportColor,
+      backgroundColor: null,
+      opacity: effect === 'fadeIn' ? 1 - remaining * 0.28 : 1,
+      scale: 1,
+      translateYEm: isHeadlineWord && effect === 'maskSlide' ? remaining * 0.16 : 0,
+      rotateDeg: 0,
+      shadowMode: shadow ? 'soft' : 'none',
+      outlineColor: stroke ? '#121214' : undefined,
+      outlineWidthEm: isHeadlineWord ? 0.052 : 0.075,
+      glow: isHeadlineWord && glow > 0 ? { strength: glow / 100, spread: spread / 100 } : undefined,
+      isSpotlightKey: isHeadlineWord,
+    };
+  }
 
   let spec: WordVisualSpec;
 
@@ -1913,6 +1956,9 @@ interface CaptionLayoutRow {
   words: CaptionLayoutWord[];
   width: number;
   height: number;
+  scale: number;
+  color?: string;
+  headline: boolean;
 }
 
 interface CaptionLayoutPage {
@@ -1942,7 +1988,8 @@ export function createCaptionLayout(
   const spotlightAuto = config.spotlightAuto ?? true;
   const emphasis = new Map(getCaptionEmphasis(cue, spotlightAuto, words).map(({ index, role }) => [index, role]));
   const headlineIndex = getCaptionHeadlineIndex(cue, words, config.style, effect, spotlightAuto);
-  const slots = words.map((word, index) => {
+  const headlineStack = config.style === 'st-headline-stack';
+  const makeSlot = (word: string, index: number, isHeadlineWord: boolean): CaptionLayoutWord => {
     let width = 0;
     let height = 1.27;
     for (const activeWordIndex of [index, index - 1, index + 1]) {
@@ -1958,20 +2005,22 @@ export function createCaptionLayout(
         wordDurationSec: 0.24,
         isSpotlightKey: emphasis.has(index),
         emphasisRole: emphasis.get(index),
-        isHeadlineWord: index === headlineIndex,
+        isHeadlineWord,
       });
       const textWidth = measureText(spec.displayText, `${spec.fontStyle} ${spec.fontWeight} 100px ${spec.fontCss}`);
       const baseWidth = textWidth + CAPTION_LAYOUT.wordPadding * 2;
       const scale = Math.max(1, spec.scale) * (effect === 'scaleUp' ? 1.14 : effect === 'neonPulse' ? 1.09 : 1);
       const rotation = Math.abs(spec.rotateDeg) + (effect === 'flipUp' ? 5 : 0);
-      const offset = Math.abs(spec.translateYEm) + (effect === 'maskSlide' ? 0.25 : 0);
+      const slide = headlineStack ? (isHeadlineWord ? 0.16 : 0) : 0.25;
+      const offset = Math.abs(spec.translateYEm) + (effect === 'maskSlide' ? slide : 0);
       const rotationWidth = Math.sin(rotation * Math.PI / 180) * 1.27;
       const spacing = getWordVerticalPadding(baseWidth, 1.27, scale, offset, rotation);
       width = Math.max(width, (baseWidth + rotationWidth) * scale);
       height = Math.max(height, 1.27 + 2 * Math.max(spacing.above, spacing.below));
     }
     return { word, index, width, height };
-  });
+  };
+  const slots = words.map((word, index) => makeSlot(word, index, index === headlineIndex));
 
   const pageSize = revealMode === 'pop' ? 1 : Number(config.wordsPerPage) || 4;
   const isDepth = config.style === 'st-behind-subject';
@@ -1980,12 +2029,18 @@ export function createCaptionLayout(
   const gap = clampWordSpacing(config.wordSpacing);
   const backdrop = getCaptionContainerSpec(config.style, effect, config.accentColor).hasFullLineBackdrop;
   const availableWidth = safeWidthEm - (backdrop ? 2 * CAPTION_LAYOUT.backdropPaddingX : 0);
-  const makeRow = (rowWords: CaptionLayoutWord[], rowIndex: number): CaptionLayoutRow => {
-    const { scale } = getDepthRowAppearance(config, rowIndex);
+  const makeRow = (rowWords: CaptionLayoutWord[], rowIndex: number, headline = false): CaptionLayoutRow => {
+    const width = rowWords.reduce((sum, word) => sum + word.width, 0) + gap * (rowWords.length - 1);
+    const depth = getDepthRowAppearance(config, rowIndex);
+    const headlineScale = headline ? (config.headline ?? DEFAULT_HEADLINE_SETTINGS).size / 100 : 1;
+    const scale = headlineStack ? Math.min(headlineScale, availableWidth / Math.max(0.01, width)) : depth.scale;
     return {
       words: rowWords,
-      width: (rowWords.reduce((sum, word) => sum + word.width, 0) + gap * (rowWords.length - 1)) * scale,
+      width: width * scale,
       height: Math.max(...rowWords.map(word => word.height)) * scale,
+      scale,
+      color: depth.color,
+      headline,
     };
   };
   const timed = getTimedCaptionWords(cue, words);
@@ -2000,7 +2055,14 @@ export function createCaptionLayout(
     const pageWords = slots.slice(firstWordIndex, firstWordIndex + size);
     const fullRow = makeRow(pageWords, 0);
     let rows = [fullRow];
-    if (!stack && !singleLineDepth && pageWords.length > 1) {
+    if (headlineStack) {
+      const key = pageWords.find(({ index }) => emphasis.has(index));
+      if (key) {
+        const title = makeRow([makeSlot(key.word, key.index, true)], 0, true);
+        // The subtitle preserves spoken order. A single-word phrase needs only its headline.
+        rows = pageWords.length === 1 ? [title] : [title, fullRow];
+      }
+    } else if (!stack && !singleLineDepth && pageWords.length > 1) {
       if (isDepth && !Number(config.wordsPerPage)) {
         const split = Math.floor(pageWords.length / 2);
         rows = [makeRow(pageWords.slice(0, split), 0), makeRow(pageWords.slice(split), 1)];

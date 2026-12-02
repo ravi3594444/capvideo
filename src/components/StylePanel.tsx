@@ -38,6 +38,7 @@ import {
   type StyleConfig,
 } from '../utils/captions';
 import { usesContextEmphasis } from '../utils/contextLooks';
+import { DEFAULT_HEADLINE_SETTINGS, HEADLINE_LIMITS, type HeadlineSettings } from '../utils/headlineStack';
 import type { CloudStylePreset } from '../lib/firestoreService';
 import { CaptionOverlay } from './CaptionOverlay';
 import './caption-looks.css';
@@ -47,6 +48,7 @@ interface StylePanelProps {
   previewConfig: StyleConfig | null;
   previewLabel: string | null;
   sampleCue: CaptionCue | null;
+  videoInView: boolean;
   presets: CloudStylePreset[];
   signedIn: boolean;
   analyzingEmphasis: boolean;
@@ -137,11 +139,78 @@ function StyleOptions({ label, value, icon, children }: { label: string; value?:
   );
 }
 
+function CaptionColorField({ id, label, color, onChange }: { id: string; label: string; color: string; onChange: (color: string) => void }) {
+  return (
+    <div className="caption-look-color">
+      <Label htmlFor={id}>{label}</Label>
+      <div>
+        <input id={id} type="color" value={color} onChange={(event) => onChange(event.target.value)} />
+        <span>{color}</span>
+      </div>
+    </div>
+  );
+}
+
+const HEADLINE_SLIDERS = [
+  { key: 'size', label: 'Headline size' },
+  { key: 'glow', label: 'Glow strength' },
+  { key: 'spread', label: 'Glow spread' },
+] as const;
+
+function HeadlineControls({ config, onChange }: { config: StyleConfig; onChange: (config: StyleConfig) => void }) {
+  const headline = config.headline ?? DEFAULT_HEADLINE_SETTINGS;
+  const effect = resolveEffectiveEffect(config);
+  const updateHeadline = (patch: Partial<HeadlineSettings>) => onChange({ ...config, headline: { ...headline, ...patch } });
+
+  return (
+    <section className="caption-headline-controls" aria-labelledby="caption-headline-title">
+      <h3 id="caption-headline-title">Headline &amp; effects</h3>
+      <div className="caption-look-tuning-grid">
+        <CaptionColorField id="headline-accent-color" label="Emphasis colour" color={config.accentColor} onChange={(accentColor) => onChange({ ...config, accentColor })} />
+        <CaptionColorField id="headline-support-color" label="Supporting text colour" color={headline.supportColor} onChange={(supportColor) => updateHeadline({ supportColor })} />
+      </div>
+      <div className="caption-headline-sliders">
+        {HEADLINE_SLIDERS.map(({ key, label }) => (
+          <div key={key}>
+            <div className="caption-headline-setting">
+              <Label htmlFor={`headline-${key}`}>{label}</Label>
+              <output htmlFor={`headline-${key}`}>{headline[key]}%</output>
+            </div>
+            <Slider id={`headline-${key}`} aria-label={label} getAriaValueText={(_, value) => `${value}%`}
+              {...HEADLINE_LIMITS[key]} step={1} value={[headline[key]]} disabled={key === 'spread' && headline.glow === 0}
+              onValueChange={(value) => updateHeadline({ [key]: typeof value === 'number' ? value : value[0] })} />
+          </div>
+        ))}
+      </div>
+      <div className="caption-headline-toggles">
+        <div className="caption-headline-setting">
+          <Label htmlFor="headline-stroke">Stroke</Label>
+          <Switch id="headline-stroke" size="sm" checked={headline.stroke} onCheckedChange={(stroke) => updateHeadline({ stroke })} />
+        </div>
+        <div className="caption-headline-setting">
+          <Label htmlFor="headline-shadow">Shadow</Label>
+          <Switch id="headline-shadow" size="sm" checked={headline.shadow} onCheckedChange={(shadow) => updateHeadline({ shadow })} />
+        </div>
+      </div>
+      <div className="caption-headline-entrance" role="group" aria-labelledby="headline-entrance-label">
+        <span id="headline-entrance-label">Entrance</span>
+        <div>
+          {([{ id: 'maskSlide', label: 'Rise' }, { id: 'fadeIn', label: 'Fade' }, { id: 'none', label: 'Still' }] as const).map(({ id, label }) => (
+            <button key={id} className="caption-look-choice" type="button" aria-pressed={effect === id}
+              onClick={() => onChange({ ...config, effect: id })}>{label}</button>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function StylePanel({
   styleConfig,
   previewConfig,
   previewLabel,
   sampleCue,
+  videoInView,
   presets,
   signedIn,
   analyzingEmphasis,
@@ -162,6 +231,7 @@ export function StylePanel({
   const [animating, setAnimating] = useState(() => !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const [replayKey, setReplayKey] = useState(0);
   const [filter, setFilter] = useState<LookFilter>(() => findMatchingLook(styleConfig)?.intent === 'context' ? 'context' : 'featured');
+  const [styleView, setStyleView] = useState<'looks' | 'customize'>('looks');
   const [showPreview, setShowPreview] = useState(false);
   const previewToggleRef = useRef<HTMLButtonElement>(null);
 
@@ -169,6 +239,7 @@ export function StylePanel({
   const textHeight = clampTextHeight(displayedConfig.textHeight);
   const customPosition = clampVerticalPosition(displayedConfig.verticalPosition);
   const depthStyle = displayedConfig.style === 'st-behind-subject';
+  const headlineStyle = displayedConfig.style === 'st-headline-stack';
   const presetPlacement = getCaptionPlacement({ ...displayedConfig, verticalPosition: undefined });
   const presetPosition = Math.round((presetPlacement.anchor - 0.06) / 0.88 * 100);
   const effectiveReveal = REVEAL_MODE_OPTIONS.find((option) => option.id === resolveEffectiveReveal(displayedConfig)) ?? REVEAL_MODE_OPTIONS[0];
@@ -181,7 +252,7 @@ export function StylePanel({
   const previewCue = hasOwnCaption && sampleCue ? sampleCue
     : LOOK_SPECIMENS.find(({ look }) => look.id === selectedLook?.id)?.cue ?? STYLE_PREVIEW_SAMPLE;
   const visibleLooks = LOOK_SPECIMENS.filter(({ look }) => filter === 'featured' ? look.featured : look.intent === filter);
-  const previewOpen = showPreview || Boolean(previewConfig);
+  const previewOpen = showPreview || (Boolean(previewConfig) && !videoInView);
 
   const replay = () => {
     setShowPreview(true);
@@ -233,7 +304,7 @@ export function StylePanel({
                 ? `Previewing ${previewLabel ?? selectedLook?.label ?? effectiveEffect.label}`
                 : `Applied ${appliedLook?.label ?? appliedStyle.label}`}
             </span>
-            <span>{effectiveReveal.label} · {effectiveEffect.label}</span>
+            {!headlineStyle && <span>{effectiveReveal.label} · {effectiveEffect.label}</span>}
           </div>
           {previewConfig ? (
             <div className="caption-look-actions">
@@ -277,9 +348,17 @@ export function StylePanel({
             </div>
           </div>
         )}
+        <div className="caption-look-mode" role="group" aria-label="Style workspace">
+          {([{ id: 'looks', label: 'Looks' }, { id: 'customize', label: 'Customize' }] as const).map(({ id, label }) => (
+            <button key={id} type="button" aria-pressed={styleView === id} onClick={(event) => {
+              setStyleView(id);
+              event.currentTarget.closest('.workspace-panel')?.scrollTo({ top: 0 });
+            }}>{label}</button>
+          ))}
+        </div>
       </div>
 
-      <div role="group" aria-label="Caption style categories" className="caption-look-filters">
+      <div role="group" aria-label="Caption style categories" className="caption-look-filters" hidden={styleView !== 'looks'}>
         {LOOK_FILTERS.map((item) => (
           <button key={item.id} type="button" aria-pressed={item.id === filter} onClick={() => setFilter(item.id)}>
             {item.label}
@@ -287,7 +366,7 @@ export function StylePanel({
         ))}
       </div>
 
-      {showEmphasis && (
+      {showEmphasis && styleView === 'looks' && (
         <div className="caption-look-emphasis">
           <button type="button" className="caption-look-preview-toggle" disabled={!canAnalyzeEmphasis || analyzingEmphasis} onClick={onAnalyzeEmphasis}>
             <Sparkles size={14} aria-hidden="true" /> {analyzingEmphasis ? 'Analyzing…' : 'Analyze emphasis'}
@@ -298,8 +377,8 @@ export function StylePanel({
         </div>
       )}
 
-      <div className="caption-look-grid" role="group" aria-label="Caption looks">
-        {visibleLooks.map(({ look, cue, config }) => {
+      <div className="caption-look-grid" role="group" aria-label="Caption looks" hidden={styleView !== 'looks'}>
+        {styleView === 'looks' && visibleLooks.map(({ look, cue, config }) => {
           const selected = selectedLook?.id === look.id;
           const isApplied = appliedLook?.id === look.id;
           return (
@@ -329,8 +408,9 @@ export function StylePanel({
         })}
       </div>
 
-      <div className="caption-look-settings">
-        <StyleOptions label="Animation" value={effectiveEffect.label} icon={<Waves size={16} aria-hidden="true" />}>
+      {headlineStyle && styleView === 'customize' && <HeadlineControls config={displayedConfig} onChange={updateStyle} />}
+      <div className="caption-look-settings" hidden={styleView !== 'customize'}>
+        {!headlineStyle && <StyleOptions label="Animation" value={effectiveEffect.label} icon={<Waves size={16} aria-hidden="true" />}>
           <div className="space-y-1.5">
             <h4 id="caption-word-reveal" className="text-xs font-semibold">Word reveal</h4>
             <div role="group" aria-labelledby="caption-word-reveal" aria-describedby="caption-word-reveal-help" className="flex flex-wrap gap-1.5">
@@ -378,7 +458,7 @@ export function StylePanel({
             </div>
             <p id="caption-entrance-effect-help" className="text-xs text-muted-foreground">{EFFECT_DESCRIPTIONS[effectiveEffect.id]}</p>
           </div>
-        </StyleOptions>
+        </StyleOptions>}
 
         <StyleOptions label="Text & position" icon={<SlidersHorizontal size={16} aria-hidden="true" />}>
           <div className="caption-look-tuning-grid">
@@ -393,6 +473,7 @@ export function StylePanel({
                     ...displayedConfig,
                     style: chosen.id,
                     fontFamily: chosen.defaultFont ?? displayedConfig.fontFamily,
+                    headline: chosen.id === 'st-headline-stack' ? displayedConfig.headline : undefined,
                     revealMode: chosen.defaultReveal,
                     effect: chosen.defaultEffect,
                   }, chosen.label);
@@ -408,7 +489,7 @@ export function StylePanel({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="caption-font-trigger" className="text-xs font-semibold">
-                Base font
+                {headlineStyle ? 'Headline font' : 'Base font'}
               </Label>
               <Select
                 value={displayedConfig.fontFamily}
@@ -454,23 +535,8 @@ export function StylePanel({
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="caption-accent-color" className="text-xs font-semibold">
-                Accent colour
-              </Label>
-              <div className="flex items-center gap-2 min-w-0">
-                <input
-                  id="caption-accent-color"
-                  type="color"
-                  value={displayedConfig.accentColor}
-                  onChange={(e) => updateStyle({ ...displayedConfig, accentColor: e.target.value })}
-                  className="w-8 h-8 shrink-0 p-0.5 rounded-md border border-input bg-background cursor-pointer"
-                />
-                <span className="font-mono text-xs text-muted-foreground uppercase tabular-nums">
-                  {displayedConfig.accentColor}
-                </span>
-              </div>
-            </div>
+            {!headlineStyle && <CaptionColorField id="caption-accent-color" label="Accent colour" color={displayedConfig.accentColor}
+              onChange={(accentColor) => updateStyle({ ...displayedConfig, accentColor })} />}
           </div>
           <div className="caption-look-tuning-grid caption-look-slider-grid">
             <div className="space-y-2">
@@ -587,7 +653,7 @@ export function StylePanel({
               />
             </div>
 
-            <div className="caption-look-advanced-row">
+            {!headlineStyle && <div className="caption-look-advanced-row">
               <div>
                 <Label htmlFor="previous-caption-switch" className="text-xs font-medium cursor-pointer">
                   Show previous phrase
@@ -604,7 +670,7 @@ export function StylePanel({
                 disabled={effectiveReveal.id === 'pop'}
                 onCheckedChange={(checked) => updateStyle({ ...displayedConfig, pageLayout: checked ? 'stack' : 'replace' })}
               />
-            </div>
+            </div>}
 
             <div className="caption-look-advanced-row">
               <span className="text-xs font-medium text-foreground">Blend</span>
@@ -680,6 +746,7 @@ export function StylePanel({
                   pageLayout: p.pageLayout || styleConfig.pageLayout,
                   spotlightAuto: p.spotlightAuto ?? true,
                   blendMode: p.blendMode || 'normal',
+                  headline: p.headline,
                 };
                 return (
                   <div

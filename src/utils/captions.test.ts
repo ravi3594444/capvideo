@@ -49,6 +49,7 @@ import {
   undoCaptionHistory,
 } from './captions';
 import { parseStudioDraft, serializeStudioDraft } from './draftStorage';
+import { DEFAULT_HEADLINE_SETTINGS } from './headlineStack';
 
 const measureCaptionTestText = (text: string) => text.length * 0.5;
 
@@ -310,8 +311,8 @@ test('featured preset settings use existing saved styles and create distinct cap
   assert.equal(new Set(CURATED_PRESET_PACKS.map(pack => pack.id)).size, CURATED_PRESET_PACKS.length);
   assert.ok(CURATED_PRESET_PACKS.every(pack => pack.apply.style && ALLOWED_STYLES.includes(pack.apply.style)));
   const featured = CURATED_PRESET_PACKS.filter(pack => pack.featured);
-  assert.equal(featured.length, 4);
-  assert.equal(new Set(featured.map(pack => pack.intent)).size, 3);
+  assert.equal(featured.length, 5);
+  assert.equal(new Set(featured.map(pack => pack.intent)).size, 4);
 
   const config = (id: string) => ({ ...DEFAULT_STYLE_CONFIG, ...CURATED_PRESET_PACKS.find(pack => pack.id === id)?.apply });
   const broadcast = config('pack-broadcast');
@@ -684,7 +685,7 @@ test('Contrast Cut follows an exact spoken occurrence and survives draft storage
     ],
   };
   const looks = CURATED_PRESET_PACKS.filter(look => look.intent === 'context');
-  assert.equal(looks.length, 10);
+  assert.equal(looks.length, 11);
   const config = getCaptionPresetStyle(looks.find(look => look.id === 'pack-contrast-cut')!);
   const layout = createCaptionLayout(cue, config, 20, measureCaptionTestText);
   assert.deepEqual([...layout.emphasis], [[2, 'positive']]);
@@ -726,6 +727,45 @@ test('Focus Cut shows key colors and steady glow from the first visible frame', 
   assert.deepEqual(getCaptionGlow(before[0].color).map(shadow => shadow.blurEm), getCaptionGlow(before[1].color).map(shadow => shadow.blurEm));
   assert.match(getCaptionGlow(before[0].color)[2].color, /^#ffffff/);
   assert.ok(getCaptionGlow(before[1].color)[2].color.startsWith(focus.accentColor));
+});
+
+test('Headline Stack picks an exact word in each phrase and keeps the subtitle in spoken order', () => {
+  const config = getCaptionPresetStyle(CURATED_PRESET_PACKS.find(look => look.id === 'pack-headline-stack')!);
+  const text = 'It takes quiet practice and practice takes patience';
+  const cue = { id: 'stack', start: 0, end: 8, text, keyWords: storeCaptionEmphasis(text, [{ index: 5, role: 'key' }]) };
+  const layout = createCaptionLayout(cue, config, 14, measureCaptionTestText);
+  assert.deepEqual(layout.pages.map(page => page.rows.map(row => row.words.map(item => item.word))), [
+    [['It', 'takes', 'quiet', 'practice']], [['practice'], ['and', 'practice', 'takes', 'patience']],
+  ]);
+  assert.equal(layout.pages[1].rows[0].words[0].index, 5);
+  assert.ok(layout.pages[1].rows[0].scale > layout.pages[1].rows[1].scale);
+  assert.ok(layout.pages.every(page => page.rows.every(row => row.width <= 14.001)));
+  const single = createCaptionLayout({ ...cue, text: 'Unbelievable.', keyWords: ['unbelievable'] }, config, 6, measureCaptionTestText);
+  assert.equal(single.pages[0].rows.length, 1);
+  assert.equal(single.pages[0].rows[0].headline, true);
+  assert.ok(single.pages[0].rows[0].width <= 6.001);
+});
+
+test('Headline Stack holds a painted word and restores custom effects from a draft', () => {
+  const config = { ...getCaptionPresetStyle(CURATED_PRESET_PACKS.find(look => look.id === 'pack-headline-stack')!),
+    headline: { ...DEFAULT_HEADLINE_SETTINGS, glow: 72, supportColor: '#f5eada', stroke: false, shadow: false } };
+  const opts = { ...config, word: 'rhythm.', wordIndex: 2, activeWordIndex: 0, isHeadlineWord: true };
+  const first = getWordVisualSpec({ ...opts, cueElapsedSec: 0 });
+  const last = getWordVisualSpec({ ...opts, cueElapsedSec: 0.8, activeWordIndex: 2 });
+  assert.equal(first.displayText, 'RHYTHM');
+  assert.equal(first.color, config.accentColor);
+  assert.equal(last.color, first.color);
+  assert.equal(first.opacity, 1);
+  assert.equal(last.translateYEm, 0);
+  assert.deepEqual(getCaptionWordPaint(first), getCaptionWordPaint(last));
+  assert.equal(getCaptionWordPaint(first).stroke, undefined);
+  assert.equal(getCaptionWordPaint(first).shadows.length, 2);
+  const support = getWordVisualSpec({ ...opts, isHeadlineWord: false });
+  assert.equal(support.color, '#f5eada');
+  assert.deepEqual(getCaptionWordPaint(support).shadows, []);
+  const raw = serializeStudioDraft({ projectTitle: 'Stack', aspect: 'r916', language: 'en-US', loopClip: false,
+    styleConfig: config, captions: [], updatedAt: 0 });
+  assert.deepEqual(parseStudioDraft(raw)?.styleConfig.headline, config.headline);
 });
 
 test('caption badges respect the chosen accent and outlines use a common paint specification', () => {

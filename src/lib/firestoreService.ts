@@ -2,6 +2,7 @@ import { type User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -27,6 +28,7 @@ import type {
   RevealMode,
   WordsPerPage,
 } from '../utils/captions';
+import { readHeadlineSettings, type HeadlineSettings } from '../utils/headlineStack';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   clampFontSize,
@@ -61,6 +63,7 @@ export interface CloudProject {
   pageLayout?: PageLayoutMode;
   spotlightAuto?: boolean;
   blendMode?: CaptionBlendMode;
+  headline?: HeadlineSettings;
   audioCleanEnabled: boolean;
   captionsCount: number;
   createdAtMs: number;
@@ -83,6 +86,7 @@ export interface CloudStylePreset {
   pageLayout?: PageLayoutMode;
   spotlightAuto?: boolean;
   blendMode?: CaptionBlendMode;
+  headline?: HeadlineSettings;
   updatedAtMs: number;
 }
 
@@ -165,6 +169,7 @@ export function subscribeUserProjects(
           pageLayout: data.pageLayout as PageLayoutMode | undefined,
           spotlightAuto: typeof data.spotlightAuto === 'boolean' ? data.spotlightAuto : true,
           blendMode: (data.blendMode as CaptionBlendMode) || 'normal',
+          headline: readHeadlineSettings(data.headline),
           audioCleanEnabled: Boolean(data.audioCleanEnabled),
           captionsCount: Number(data.captionsCount) || 0,
           createdAtMs: toMillis(data.createdAt),
@@ -236,6 +241,7 @@ export async function saveProjectToFirestore(
     pageLayout?: PageLayoutMode;
     spotlightAuto?: boolean;
     blendMode?: CaptionBlendMode;
+    headline?: HeadlineSettings;
     audioCleanEnabled: boolean;
   },
   captions: CaptionCue[]
@@ -251,6 +257,7 @@ export async function saveProjectToFirestore(
   const safeTrimEnd = Math.max(safeTrimStart, Math.min(safeDuration, Number(input.trimEnd) || safeDuration));
   const safeCaptions = captions.slice(0, 450);
 
+  const headline = input.style === 'st-headline-stack' ? readHeadlineSettings(input.headline) : undefined;
   const payloadBase = {
     id: projectId,
     ownerId: uid,
@@ -272,6 +279,7 @@ export async function saveProjectToFirestore(
     pageLayout: input.pageLayout || 'replace',
     spotlightAuto: input.spotlightAuto ?? true,
     blendMode: input.blendMode || 'normal',
+    ...(headline && { headline }),
     audioCleanEnabled: Boolean(input.audioCleanEnabled),
     captionsCount: safeCaptions.length,
   };
@@ -304,6 +312,7 @@ export async function saveProjectToFirestore(
         pageLayout: payloadBase.pageLayout,
         spotlightAuto: payloadBase.spotlightAuto,
         blendMode: payloadBase.blendMode,
+        ...(headline ? { headline } : 'headline' in existing.data() ? { headline: deleteField() } : {}),
         audioCleanEnabled: payloadBase.audioCleanEnabled,
         captionsCount: payloadBase.captionsCount,
         updatedAt: serverTimestamp(),
@@ -417,6 +426,7 @@ export function subscribeUserPresets(
           pageLayout: data.pageLayout as PageLayoutMode | undefined,
           spotlightAuto: typeof data.spotlightAuto === 'boolean' ? data.spotlightAuto : true,
           blendMode: (data.blendMode as CaptionBlendMode) || 'normal',
+          headline: readHeadlineSettings(data.headline),
           updatedAtMs: toMillis(data.updatedAt),
         };
       });
@@ -449,10 +459,12 @@ export async function saveStylePresetToFirestore(
     pageLayout?: PageLayoutMode;
     spotlightAuto?: boolean;
     blendMode?: CaptionBlendMode;
+    headline?: HeadlineSettings;
   }
 ): Promise<void> {
   const presetId = generateSafeId('preset');
   const path = `users/${uid}/presets/${presetId}`;
+  const headline = input.style === 'st-headline-stack' ? readHeadlineSettings(input.headline) : undefined;
   try {
     await setDoc(doc(db, 'users', uid, 'presets', presetId), {
       id: presetId,
@@ -470,6 +482,7 @@ export async function saveStylePresetToFirestore(
       pageLayout: input.pageLayout || 'replace',
       spotlightAuto: input.spotlightAuto ?? true,
       blendMode: input.blendMode || 'normal',
+      ...(headline && { headline }),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

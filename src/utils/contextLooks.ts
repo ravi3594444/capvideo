@@ -4,6 +4,11 @@ import { getCaptionContrastInk } from './captionPaint.ts';
 
 export const CONTEXT_PRESET_PACKS: CuratedPresetPack[] = [
   {
+    id: 'pack-headline-stack', label: 'Headline Stack', intent: 'context', featured: true,
+    subtitle: 'A bold keyword above the spoken line', sampleText: 'Find your rhythm.',
+    apply: { style: 'st-headline-stack', fontFamily: 'impact', position: 'pos-third', accentColor: '#cbfa64', fontSize: 26, revealMode: 'spotlight', effect: 'maskSlide', wordsPerPage: '4', wordSpacing: 0.13 },
+  },
+  {
     id: 'pack-focus-cut', label: 'Focus Cut', intent: 'context',
     subtitle: 'Steady white glow with key words colored from the first frame', sampleText: 'Find real value.',
     apply: { style: 'st-hormozi', fontFamily: 'manrope', position: 'pos-third', accentColor: '#ffe166', fontSize: 25, revealMode: 'spotlight', effect: 'none', wordsPerPage: '3', wordSpacing: 0.16 },

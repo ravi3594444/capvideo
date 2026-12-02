@@ -239,10 +239,10 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
 .workspace-auth-alert { z-index: 32; flex: none; }
 
 .workspace-studio {
-  --studio-accent: #fafafa;
-  --studio-panel: #0d0d0d;
+  --studio-accent: #c5c2ff;
+  --studio-panel: #101011;
   --studio-well: var(--workspace-background);
-  --studio-line: var(--workspace-line);
+  --studio-line: #29292c;
   --studio-muted: var(--workspace-secondary);
   --border: var(--studio-line);
   --muted-foreground: var(--studio-muted);
@@ -267,11 +267,11 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   z-index: 25;
   display: grid;
   flex: none;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 16px;
-  min-height: 60px;
-  padding: 7px 16px;
+  min-height: 56px;
+  padding: 6px 16px;
   border-bottom: 1px solid var(--studio-line);
   background: var(--studio-panel);
 }
@@ -326,7 +326,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   color: var(--primary-foreground);
   font-weight: 740;
 }
-.workspace-export-action:hover { background: #e3e3e3; }
+.workspace-export-action:hover { background: #dfddff; }
 .workspace-export-action[aria-current="true"] { box-shadow: 0 0 0 2px #ffffff30; }
 
 .editor-project-title { min-width: 0; }
@@ -366,12 +366,8 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
 
 .workspace-workflow {
   display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--studio-line);
-  border-radius: 9px;
-  background: var(--studio-well);
+  align-self: stretch;
+  gap: 15px;
 }
 
 .workspace-tool {
@@ -395,6 +391,26 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   border-color: var(--studio-line);
   background: var(--accent);
   color: var(--foreground);
+}
+.workspace-workflow .workspace-tool {
+  position: relative;
+  justify-content: flex-start;
+  padding-inline: 2px;
+  border: 0;
+  border-radius: 0;
+}
+.workspace-workflow .workspace-tool[aria-current="true"] {
+  background: transparent;
+  color: var(--studio-accent);
+}
+.workspace-workflow .workspace-tool[aria-current="true"]::after {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--studio-accent);
+  content: '';
 }
 .workspace-studio button:disabled { cursor: default; opacity: .56; }
 .workspace-studio :is(.workspace-tool, .editor-gallery-back, .workspace-account, .workspace-export-action, .workspace-tools-menu > summary):focus-visible {
@@ -570,7 +586,7 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
   padding: var(--studio-stage-padding);
   overflow: hidden;
   container-type: size;
-  background: var(--studio-well);
+  background: radial-gradient(ellipse at 50% 38%, #18181a 0%, #0b0b0c 55%, #050505 100%);
 }
 
 .workspace-media:not(.workspace-media-empty) {
@@ -700,6 +716,36 @@ html:has(.caption-app[data-app-view="studio"]) { scrollbar-gutter: auto; }
 .editor-timeline .workspace-timeline { border: 0; border-radius: 0; background: transparent; }
 .editor-mobile-dock,
 .editor-mini-transport { display: none; }
+
+@media (min-width: 1024px) {
+  .workspace-grid {
+    grid-template-columns: minmax(0, 1fr) 14px minmax(0, var(--studio-inspector-width, 388px));
+    grid-template-areas: "player divider inspector" "timeline divider inspector";
+    row-gap: 10px;
+    padding: 10px 12px 12px;
+  }
+  .workspace-player,
+  .workspace-inspector,
+  .editor-timeline {
+    overflow: hidden;
+    border: 1px solid var(--studio-line);
+    border-radius: 11px;
+  }
+  .workspace-inspector { background: #0c0c0d; }
+  .workspace-divider { border: none; border-radius: 4px; background: transparent; }
+  .workspace-divider::after { height: 35px; background: #414147; }
+  .workspace-inspector-heading,
+  .editor-preview-heading { min-height: 46px; }
+  .workspace-inspector-heading h2 { order: 1; color: var(--studio-muted); font-size: 12px; }
+  .workspace-studio:is([data-inspector="captions"], [data-inspector="style"]) .workspace-inspector-heading h2 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .editor-timeline { max-height: none; }
+}
 
 @media (max-width: 1023px) {
   .workspace-project-bar {

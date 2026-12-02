@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
-import { Captions, Pause, PencilLine, Play, Repeat, SkipBack, SkipForward } from 'lucide-react';
+import { Captions, Film, Pause, PencilLine, Play, Repeat, SkipBack, SkipForward } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import {
@@ -12,6 +12,7 @@ import './studio-output.css';
 
 interface StudioTimelineBarProps {
   videoLoaded: boolean;
+  videoName?: string;
   duration: number;
   currentTime: number;
   trimStart: number;
@@ -119,6 +120,7 @@ function TimelineRuler({
 
 export function StudioTimelineBar({
   videoLoaded,
+  videoName,
   duration,
   currentTime,
   trimStart,
@@ -140,6 +142,7 @@ export function StudioTimelineBar({
   const { clips, laneCount } = useMemo(() => getCaptionTimelineLayout(sorted, timelineSpan), [sorted, timelineSpan]);
   const hasTimeline = videoLoaded || captions.length > 0;
   const position = (seconds: number) => Math.max(0, Math.min(100, seconds / timelineSpan * 100));
+  const hasTrim = videoLoaded && trimEnd > trimStart && (trimStart > 0.001 || trimEnd < duration - 0.001);
 
   const jumpRelativeCue = (direction: -1 | 1) => {
     const target = activeIdx >= 0
@@ -206,10 +209,9 @@ export function StudioTimelineBar({
         )}
         <div className="studio-timeline-readout">
           {hasTimeline && (
-            <span className="studio-timeline-time">
+            <span className="studio-timeline-time" title={`${formatTimelineTime(currentTime, true)} of ${formatTimelineTime(timelineSpan, true)}`}>
               <strong>{formatTimelineTime(currentTime, true)}</strong>
-              <span> / </span>
-              {formatTimelineTime(timelineSpan, true)}
+              <span> / {formatTimelineTime(timelineSpan, true)}</span>
             </span>
           )}
           {activeCue && (
@@ -230,19 +232,37 @@ export function StudioTimelineBar({
         </div>
       </div>
 
-      <div
-        className="studio-timeline-lanes"
-        style={{ '--timeline-playhead': `${position(currentTime)}%` } as CSSProperties}
-      >
-        <div className="studio-timeline-track-label" id="studio-timeline-caption-track-label">
-          <span className="studio-timeline-lane-name"><Captions size={15} aria-hidden="true" /><span>Captions</span></span>
-        </div>
-        <div className="studio-timeline-scroller">
+      <div className="studio-timeline-lanes studio-timeline-scroller" style={{ '--timeline-playhead': `${position(currentTime)}%` } as CSSProperties}>
+        <div className="studio-timeline-lane studio-timeline-ruler-row">
+          <div className="studio-timeline-track-label" aria-hidden="true" />
           {hasTimeline ? (
             <TimelineRuler span={timelineSpan} {...{ currentTime, playbackLocked, onSeekTo }} />
           ) : (
             <div className="studio-timeline-ruler" aria-hidden="true" />
           )}
+        </div>
+        {videoLoaded && (
+          <div className="studio-timeline-lane">
+            <div className="studio-timeline-track-label" id="studio-timeline-video-track-label">
+              <span className="studio-timeline-lane-name"><Film size={15} aria-hidden="true" /><span>Video</span></span>
+            </div>
+            <div className="studio-timeline-track studio-timeline-video-track" role="group" aria-labelledby="studio-timeline-video-track-label"
+              onClick={handleTrackClick} data-ready={hasTimeline || undefined} data-locked={playbackLocked || undefined}>
+              {duration > 0 && (
+                <div className="studio-timeline-media" style={{ width: `${position(duration)}%` }} title={videoName}>
+                  <span>{videoName || 'Video clip'}</span>
+                  <small>{formatTimelineTime(duration, true)}</small>
+                </div>
+              )}
+              {hasTrim && <span className="studio-timeline-trim" aria-hidden="true" style={{ left: `${position(trimStart)}%`, width: `${position(trimEnd) - position(trimStart)}%` }} />}
+              <span aria-hidden="true" className="studio-timeline-playhead" />
+            </div>
+          </div>
+        )}
+        <div className="studio-timeline-lane">
+          <div className="studio-timeline-track-label" id="studio-timeline-caption-track-label">
+            <span className="studio-timeline-lane-name"><Captions size={15} aria-hidden="true" /><span>Captions</span></span>
+          </div>
           <div
             data-testid="phrase-timeline-track"
             role="group"
@@ -275,7 +295,7 @@ export function StudioTimelineBar({
                 {videoLoaded ? 'Caption timings appear here as you add captions.' : 'Load a clip or add captions to see their timing.'}
               </p>
             )}
-            {videoLoaded && trimEnd > trimStart && (
+            {hasTrim && (
               <span
                 aria-hidden="true"
                 className="studio-timeline-trim"
