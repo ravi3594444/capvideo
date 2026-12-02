@@ -10,6 +10,7 @@ import {
   getCaptionPlacement,
   getCaptionWordClock,
   getPreviousCaptionPage,
+  getVisibleCaptionRow,
   getWordVisualSpec,
   isNegativeEmphasisWord,
   resolveEffectiveEffect,
@@ -132,6 +133,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
     if (!layout || !page) return null;
     const edit = outlineOnly ? undefined : onEdit;
     const Word = edit ? 'button' : 'span';
+    const wordGap = clampWordSpacing(config.wordSpacing);
     return (
       <span className="cap-content">
         {previousText && <span className="cap-previous" style={{ maxWidth: fit.previousWidth }}>{previousText}</span>}
@@ -145,17 +147,18 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
           }}
         >
           {page.rows.map((row) => {
+            const visibleRow = getVisibleCaptionRow(row, currentTime, wordGap);
             return (
               <span
                 key={`${row.words[0].index}_${Boolean(row.headline)}`}
                 className="cap-row"
                 data-caption-row={headlineStack ? row.headline ? 'headline' : row.align ?? 'plain' : undefined}
                 style={{
-                  fontSize: `${row.scale}em`, height: `${row.height / row.scale}em`, gap: `${clampWordSpacing(config.wordSpacing)}em`,
+                  fontSize: `${row.scale}em`, height: `${row.height / row.scale}em`, gap: `${wordGap}em`,
                   alignSelf: row.align === 'start' ? 'flex-start' : row.align === 'end' ? 'flex-end' : undefined,
                 }}
               >
-                {row.words.map(({ word, index, width, start, duration }) => {
+                {visibleRow.words.map(({ word, index, width, start, duration }) => {
                   const spec = getWordVisualSpec({
                     ...config,
                     word,
@@ -164,7 +167,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                     revealMode,
                     effect,
                     cueElapsedSec: Math.max(0, currentTime - page.start),
-                    cueDurationSec: Math.max(0.2, page.end - page.start),
+                    cueDurationSec: Math.max(headlineStack ? 0.001 : 0.2, page.end - page.start),
                     wordElapsedSec: clock.elapsed,
                     wordDurationSec: headlineStack ? duration : clock.duration,
                     wordStartSec: headlineStack ? start : undefined,

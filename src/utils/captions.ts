@@ -1344,8 +1344,12 @@ export function getWordVisualSpec(opts: {
   if (style === 'st-headline-stack') {
     const { supportColor, glow, spread, stroke, shadow } = opts.headline ?? DEFAULT_HEADLINE_SETTINGS;
     const elapsed = opts.wordStartSec === undefined ? cueElapsedSec : currentTimeSec - opts.wordStartSec;
-    const timeLeft = Math.max(0.06, cueDurationSec - cueElapsedSec + elapsed);
-    const revealTime = isHeadlineWord ? Math.min(0.38, Math.max(0.22, wordDurationSec * 0.9), timeLeft * 0.62) : 0.09;
+    const timeLeft = Math.max(0.001, cueDurationSec - cueElapsedSec + elapsed);
+    const hold = Math.min(0.14, timeLeft * 0.28);
+    const letters = isHeadlineWord ? word.match(/[\p{L}\p{N}]/gu)?.length ?? 1 : 0;
+    const revealTime = isHeadlineWord
+      ? Math.min(0.76, timeLeft - hold, Math.max(0.26 + 0.036 * letters, wordDurationSec * 0.75))
+      : 0.09;
     const progress = Math.max(0, Math.min(1, elapsed / revealTime));
     const contrast = opts.backdropLight ?? 0;
     const glowStrength = (glow / 100) * (isHeadlineWord ? 1 - contrast * 0.22 : 0.36 * (1 - contrast * 0.8));
@@ -1356,16 +1360,15 @@ export function getWordVisualSpec(opts: {
       fontStyle: 'normal',
       color: isHeadlineWord ? accentColor : supportColor,
       backgroundColor: null,
-      opacity: effect === 'fadeIn' ? 0.54 + 0.46 * progress : 1,
+      opacity: effect === 'fadeIn' ? 0.54 + 0.46 * progress : effect === 'maskSlide' && !isHeadlineWord ? 0.82 + 0.18 * progress : 1,
       scale: 1,
       translateYEm: 0,
       rotateDeg: 0,
       shadowMode: shadow ? 'soft' : 'none',
-      outlineColor: stroke ? '#101411' : undefined,
-      outlineWidthEm: isHeadlineWord ? 0.02 + contrast * 0.065 : 0.025 + contrast * 0.095,
+      outlineColor: stroke ? '#162018' : undefined,
+      outlineWidthEm: isHeadlineWord ? 0.014 + contrast * 0.044 : 0.021 + contrast * 0.075,
       glow: glowStrength > 0 ? { strength: glowStrength, spread: spread / 100 * (isHeadlineWord ? 1 : 0.58) } : undefined,
-      wipe: isHeadlineWord && effect === 'maskSlide' && progress < 1
-        ? 0.19 + 0.81 * progress * (2 - progress) : undefined,
+      wipe: isHeadlineWord && effect === 'maskSlide' && progress < 1 ? progress : undefined,
       isHidden: elapsed < -0.002,
       isSpotlightKey: isHeadlineWord,
     };
@@ -2042,6 +2045,16 @@ interface CaptionLayout {
   emphasis: Map<number, EmphasisRole>;
 }
 
+function getCaptionRowWordWidth(words: CaptionLayoutWord[], gap: number) {
+  return words.reduce((sum, word) => sum + word.width, 0) + gap * Math.max(0, words.length - 1);
+}
+
+export function getVisibleCaptionRow(row: CaptionLayoutRow, time: number, gap: number): CaptionLayoutRow {
+  if (row.align !== 'end') return row;
+  const words = row.words.filter(word => word.start <= time + 0.002);
+  return { ...row, words, width: getCaptionRowWordWidth(words, gap) * row.scale };
+}
+
 // Size the unchanging slots around the full word and its active styling so
 // timing, animated scale, and partially revealed letters cannot move a line break.
 export function createCaptionLayout(
@@ -2106,7 +2119,7 @@ export function createCaptionLayout(
   const backdrop = getCaptionContainerSpec(config.style, effect, config.accentColor).hasFullLineBackdrop;
   const availableWidth = safeWidthEm - (backdrop ? 2 * CAPTION_LAYOUT.backdropPaddingX : 0);
   const makeRow = (rowWords: CaptionLayoutWord[], rowIndex: number, headline = false, align?: CaptionLayoutRow['align']): CaptionLayoutRow => {
-    const width = rowWords.reduce((sum, word) => sum + word.width, 0) + gap * (rowWords.length - 1);
+    const width = getCaptionRowWordWidth(rowWords, gap);
     const depth = getDepthRowAppearance(config, rowIndex);
     const headlineScale = headline ? (config.headline ?? DEFAULT_HEADLINE_SETTINGS).size / 100 : align ? 0.64 : 0.78;
     const scale = headlineStack ? Math.min(headlineScale, availableWidth * 0.86 / Math.max(0.01, width)) : depth.scale;

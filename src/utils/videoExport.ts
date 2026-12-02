@@ -11,6 +11,7 @@ import {
   getCaptionPlacement,
   getCaptionWordClock,
   getPreviousCaptionPage,
+  getVisibleCaptionRow,
   getWordVisualSpec,
   isNegativeEmphasisWord,
   prepareHeadlineCues,
@@ -278,6 +279,7 @@ export async function exportBurnedInWebM(
   const headlineStack = styleConfig.style === 'st-headline-stack';
   const renderCaptions = headlineStack ? prepareHeadlineCues(captions) : captions;
   const pageLayout = headlineStack ? 'replace' : styleConfig.pageLayout ?? 'replace';
+  const wordGap = clampWordSpacing(styleConfig.wordSpacing);
   const containerSpec = getCaptionContainerSpec(styleConfig.style, effectiveEffect, styleConfig.accentColor);
   const safeWidth = canvas.width * CAPTION_LAYOUT.safeWidth;
   const placement = getCaptionPlacement(styleConfig);
@@ -326,7 +328,7 @@ export async function exportBurnedInWebM(
       const page = getActiveCaptionPage(layout, on);
       const rows = page?.rows ?? [];
       const cueElapsed = Math.max(0, currentTime - (page?.start ?? cue.start));
-      const cueDuration = Math.max(0.2, (page?.end ?? cue.end) - (page?.start ?? cue.start));
+      const cueDuration = Math.max(headlineStack ? 0.001 : 0.2, (page?.end ?? cue.end) - (page?.start ?? cue.start));
       ctx.textBaseline = 'middle';
 
       const previousCue = pageLayout === 'stack' && effectiveReveal !== 'pop' && page?.firstWordIndex === 0
@@ -377,10 +379,11 @@ export async function exportBurnedInWebM(
       let rowTop = previousHeight + backdropPadY;
       for (const row of rows) {
         const px = fontPx * row.scale;
-        const wordGapPx = px * clampWordSpacing(styleConfig.wordSpacing);
-        const rowWidth = row.width * fontPx;
+        const wordGapPx = px * wordGap;
+        const visibleRow = getVisibleCaptionRow(row, currentTime, wordGap);
+        const rowWidth = visibleRow.width * fontPx;
         let cursor = row.align === 'start' ? -boxWidth / 2 : row.align === 'end' ? boxWidth / 2 - rowWidth : -rowWidth / 2;
-        for (const { word, index, width: slotWidth, start, duration } of row.words) {
+        for (const { word, index, width: slotWidth, start, duration } of visibleRow.words) {
           const x = cursor + slotWidth * px / 2;
           cursor += slotWidth * px + wordGapPx;
           const y = rowTop + row.height * fontPx / 2;

@@ -14,9 +14,10 @@ export const HEADLINE_LIMITS = {
 };
 
 export const DEFAULT_HEADLINE_SETTINGS: HeadlineSettings = {
-  supportColor: '#ffffff', size: 220, glow: 86, spread: 42, stroke: true, shadow: true,
+  supportColor: '#ffffff', size: 220, glow: 60, spread: 34, stroke: true, shadow: true,
 };
 
+export const HEADLINE_ACCENT_COLOR = '#aff585';
 export const HEADLINE_PHRASE_WORDS = 10;
 export const HEADLINE_PAUSE_SECONDS = 0.42;
 export const HEADLINE_WORD_PADDING = 0.04;

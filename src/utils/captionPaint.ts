@@ -77,10 +77,17 @@ export function captionShadowCss(shadow: CaptionShadow): string {
   return `${shadow.offsetXEm ?? 0}em ${shadow.offsetYEm ?? 0}em ${shadow.blurEm}em ${shadow.color}`;
 }
 
-const WIPE_FEATHER = 0.13;
+const WIPE_FEATHER = 0.20;
+
+function getWipeStops(progress: number) {
+  // Let the feather travel past the last letter so it reaches full opacity before the mask lifts.
+  const edge = 0.14 + (1 + WIPE_FEATHER - 0.14) * progress;
+  return { solid: edge - WIPE_FEATHER, edge };
+}
 
 export function captionWipeCss(progress: number): string {
-  return `linear-gradient(to right, #000 ${Math.max(0, progress - WIPE_FEATHER) * 100}%, transparent ${progress * 100}%)`;
+  const { solid, edge } = getWipeStops(progress);
+  return `linear-gradient(to right, #000 ${solid * 100}%, transparent ${edge * 100}%)`;
 }
 
 export function drawWipedCaptionText(
@@ -96,9 +103,10 @@ export function drawWipedCaptionText(
   scratch.globalAlpha = ctx.globalAlpha;
   drawCaptionText(scratch, text, px, ink, paint);
   scratch.globalAlpha = 1;
-  const mask = scratch.createLinearGradient(-wordWidth / 2, 0, wordWidth / 2, 0);
-  mask.addColorStop(Math.max(0, progress - WIPE_FEATHER), '#000');
-  mask.addColorStop(progress, 'transparent');
+  const { solid, edge } = getWipeStops(progress);
+  const mask = scratch.createLinearGradient((solid - 0.5) * wordWidth, 0, (edge - 0.5) * wordWidth, 0);
+  mask.addColorStop(0, '#000');
+  mask.addColorStop(1, 'transparent');
   scratch.globalCompositeOperation = 'destination-in';
   scratch.fillStyle = mask;
   const padding = px * 2;

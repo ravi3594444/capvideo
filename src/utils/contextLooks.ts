@@ -1,13 +1,13 @@
 import type { EmphasisRole } from '../../shared/captionEmphasis.ts';
 import type { CaptionFont, CaptionStyle, CuratedPresetPack, RevealMode, WordVisualSpec } from './captions.ts';
 import { getCaptionContrastInk } from './captionPaint.ts';
-import { HEADLINE_SAMPLE_TEXT } from './headlineStack.ts';
+import { HEADLINE_ACCENT_COLOR, HEADLINE_SAMPLE_TEXT } from './headlineStack.ts';
 
 export const CONTEXT_PRESET_PACKS: CuratedPresetPack[] = [
   {
     id: 'pack-headline-stack', label: 'Headline Stack', intent: 'context', featured: true,
     subtitle: 'Small spoken lines frame a glowing keyword', sampleText: HEADLINE_SAMPLE_TEXT,
-    apply: { style: 'st-headline-stack', fontFamily: 'manrope', position: 'pos-third', accentColor: '#4df712', fontSize: 27, revealMode: 'spotlight', effect: 'maskSlide', wordsPerPage: 'auto', wordSpacing: 0.15 },
+    apply: { style: 'st-headline-stack', fontFamily: 'manrope', position: 'pos-third', accentColor: HEADLINE_ACCENT_COLOR, fontSize: 27, revealMode: 'spotlight', effect: 'maskSlide', wordsPerPage: 'auto', wordSpacing: 0.15 },
   },
   {
     id: 'pack-focus-cut', label: 'Focus Cut', intent: 'context',

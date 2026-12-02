@@ -36,6 +36,7 @@ import {
   getCaptionContainerSpec,
   getCaptionHeadlineIndex,
   getPreviousCaptionPage,
+  getVisibleCaptionRow,
   getWordVisualSpec,
   getWordVerticalPadding,
   mergeCaptionWithNext,
@@ -742,6 +743,9 @@ test('Headline Stack keeps spoken words in order across three aligned rows', () 
   assert.deepEqual(rows.map(row => row.align), ['start', undefined, 'end']);
   assert.equal(rows[1].words[0].index, 5);
   assert.ok(rows[1].scale > rows[0].scale * 2);
+  const tail = getVisibleCaptionRow(rows[2], 6.25, 0.15);
+  assert.deepEqual(tail.words.map(item => item.word), ['takes']);
+  assert.ok(tail.width > 0 && tail.width < rows[2].width);
   assert.ok(layout.pages.every(page => page.rows.every(row => row.width <= 14.001)));
   const single = createCaptionLayout({ ...cue, text: 'Unbelievable.', keyWords: ['unbelievable'] }, config, 6, measureCaptionTestText);
   assert.equal(single.pages[0].rows.length, 1);
@@ -796,6 +800,19 @@ test('Headline Stack reveals a painted word on its own timing and holds the glow
   const raw = serializeStudioDraft({ projectTitle: 'Stack', aspect: 'r916', language: 'en-US', loopClip: false,
     styleConfig: config, captions: [], updatedAt: 0 });
   assert.deepEqual(parseStudioDraft(raw)?.styleConfig.headline, config.headline);
+});
+
+test('Headline Stack writes longer words more slowly and settles within short captions', () => {
+  const config = getCaptionPresetStyle(CURATED_PRESET_PACKS.find(look => look.id === 'pack-headline-stack')!);
+  const frame = (word: string, elapsed: number, duration = 1.8) => getWordVisualSpec({
+    ...config, word, wordIndex: 1, activeWordIndex: 1, wordStartSec: 0, isHeadlineWord: true,
+    currentTimeSec: elapsed, cueElapsedSec: elapsed, cueDurationSec: duration,
+  });
+  assert.ok(frame('results', 0.28).wipe! > frame('productivity', 0.28).wipe!);
+  assert.equal(frame('results', 0.53).wipe, undefined);
+  assert.ok(frame('productivity', 0.53).wipe);
+  assert.equal(frame('productivity', 0.71).wipe, undefined);
+  assert.equal(frame('productivity', 0.23, 0.28).wipe, undefined);
 });
 
 test('caption badges respect the chosen accent and outlines use a common paint specification', () => {

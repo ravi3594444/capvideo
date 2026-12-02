@@ -116,8 +116,12 @@ function CaptionMotionPreview({ cue, config, playing }: { cue: CaptionCue; confi
 
   useEffect(() => {
     if (!playing) return;
+    let previousTick = performance.now();
     const timer = window.setInterval(() => {
-      setElapsed((previous) => previous + 0.04 >= duration ? 0.025 : previous + 0.04);
+      const now = performance.now();
+      const step = (now - previousTick) / 1000;
+      previousTick = now;
+      setElapsed((previous) => (previous + step) % duration);
     }, 40);
     return () => window.clearInterval(timer);
   }, [duration, playing]);
