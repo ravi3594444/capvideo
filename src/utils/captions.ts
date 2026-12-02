@@ -292,7 +292,7 @@ export const CAPTION_STYLE_CATALOG: CaptionStyleMeta[] = [
     id: 'st-font-switch',
     category: 'font-switch',
     label: 'Serif Switch',
-    desc: 'Active word shifts to italic serif on the beat',
+    desc: 'Key words stand out in italic serif',
     noBackground: true,
     defaultReveal: 'spotlight',
     defaultEffect: 'scaleUp',
@@ -301,7 +301,7 @@ export const CAPTION_STYLE_CATALOG: CaptionStyleMeta[] = [
     id: 'st-font-snap',
     category: 'font-switch',
     label: 'Impact Switch',
-    desc: 'Spoken word snaps to condensed uppercase display',
+    desc: 'Key words stand out in condensed uppercase',
     noBackground: true,
     defaultReveal: 'spotlight',
     defaultEffect: 'scaleUp',
@@ -380,7 +380,7 @@ export const CAPTION_STYLE_CATALOG: CaptionStyleMeta[] = [
     id: 'st-neon',
     category: 'creator',
     label: 'Neon Pulse',
-    desc: 'Luminous breathing neon glow across palette',
+    desc: 'Luminous accent with a gentle pulse on the spoken beat',
     noBackground: true,
     defaultReveal: 'spotlight',
     defaultEffect: 'neonPulse',
@@ -737,7 +737,7 @@ export function getCaptionPresetStyle(preset: CuratedPresetPack, textHeight?: nu
 }
 
 export const REVEAL_MODE_OPTIONS: { id: RevealMode; label: string; desc: string }[] = [
-  { id: 'karaoke', label: 'Karaoke', desc: 'Full line visible; active word pops' },
+  { id: 'karaoke', label: 'Karaoke', desc: 'Full line visible with the spoken word emphasized' },
   { id: 'spotlight', label: 'Spotlight', desc: 'Accent on key words; motion depends on the entrance effect' },
   { id: 'build', label: 'Build', desc: 'Words reveal progressively left-to-right' },
   { id: 'flash', label: 'Flash', desc: 'Whole short phrase hits cleanly at once' },
@@ -761,6 +761,11 @@ export const ENTRANCE_EFFECT_OPTIONS: { id: EntranceEffect; label: string }[] = 
 const DEPTH_DRIFT = 0.05;
 const HERO_PUNCH = 0.48;
 
+function captionBeat(elapsed: number, duration: number) {
+  const progress = Math.max(0, Math.min(1, elapsed / Math.max(0.001, duration)));
+  return Math.sin(Math.PI * progress) ** 2;
+}
+
 export function getCaptionBlockMotion(
   style: CaptionStyle, cue: CaptionCue, time: number, spotlightAuto = true,
 ) {
@@ -775,8 +780,8 @@ export function getCaptionBlockMotion(
 
   const words = getCaptionWords(cue.text);
   const clock = getCaptionWordClock(cue, time, words);
-  const progress = Math.min(1, Math.max(0, clock.elapsed) / Math.max(0.12, Math.min(0.36, clock.duration)));
-  const punch = getCaptionEmphasis(cue, spotlightAuto).some(pick => pick.index === clock.index) ? Math.sin(Math.PI * progress) : 0;
+  const punch = getCaptionEmphasis(cue, spotlightAuto).some(pick => pick.index === clock.index)
+    ? captionBeat(clock.elapsed, Math.min(0.36, clock.interval)) : 0;
   return { fontScale: 1.2, blockScale: 1 + HERO_PUNCH * punch, shift: 0 };
 }
 
@@ -1007,6 +1012,21 @@ export function getCaptionSpecimenTime(cue: CaptionCue, style?: CaptionStyle): n
     return cue.start + (pick.index + 0.35) / words.length * (cue.end - cue.start);
   }
   return cue.start + (cue.end - cue.start) * 0.55;
+}
+
+export function getCaptionLookPreviewTime(cue: CaptionCue, config: StyleConfig): number {
+  if (usesContextEmphasis(config.style, resolveEffectiveReveal(config))) return getCaptionSpecimenTime(cue, config.style);
+  const words = getCaptionWords(cue.text);
+  if (!words.length) return cue.start;
+  const reveal = resolveEffectiveReveal(config);
+  const key = getCaptionEmphasis(cue, config.spotlightAuto ?? true, words)[0]?.index;
+  const index = reveal === 'build'
+    ? Math.min(words.length, Number(config.wordsPerPage) || 4) - 1
+    : key ?? Math.min(words.length - 1, 1);
+  const times = cueToTimedTokens(cue, words);
+  const start = times[index].start;
+  const until = times[index + 1]?.start ?? cue.end;
+  return Math.max(cue.start, Math.min(cue.end - 0.001, start + (until - start) * 0.76));
 }
 
 // =====================================================================
@@ -1301,6 +1321,7 @@ export function getWordVisualSpec(opts: {
   cueDurationSec?: number;
   wordElapsedSec?: number;
   wordDurationSec?: number;
+  wordIntervalSec?: number;
   wordStartSec?: number;
   backdropLight?: number;
   isSpotlightKey?: boolean;
@@ -1335,6 +1356,9 @@ export function getWordVisualSpec(opts: {
   const isOn = wordIndex === activeWordIndex;
   const isPast = wordIndex < activeWordIndex;
   const isFuture = wordIndex > activeWordIndex;
+  const typeAccent = isSpotlightKey || (effectiveReveal !== 'spotlight' && isOn);
+  const wordTime = opts.wordStartSec === undefined ? wordElapsedSec ?? cueElapsedSec : currentTimeSec - opts.wordStartSec;
+  const wordInterval = opts.wordIntervalSec ?? wordDurationSec;
 
   const baseFont = getCaptionFontStack(fontFamily ?? CAPTION_STYLE_CATALOG.find(entry => entry.id === style)?.defaultFont);
   const serifFont = '"Playfair Display", Georgia, serif';
@@ -1444,13 +1468,13 @@ export function getWordVisualSpec(opts: {
     case 'st-font-switch':
       spec = {
         displayText: word,
-        fontCss: isOn || isSpotlightKey ? serifFont : baseFont,
-        fontWeight: isOn || isSpotlightKey ? 700 : 600,
-        fontStyle: isOn || isSpotlightKey ? 'italic' : 'normal',
-        color: isOn || isSpotlightKey ? accentColor : '#ffffff',
+        fontCss: typeAccent ? serifFont : baseFont,
+        fontWeight: typeAccent ? 700 : 600,
+        fontStyle: typeAccent ? 'italic' : 'normal',
+        color: typeAccent ? accentColor : '#ffffff',
         backgroundColor: null,
         opacity: 1,
-        scale: isOn ? 1.18 : 1,
+        scale: isOn && typeAccent ? 1.1 : 1,
         translateYEm: 0,
         rotateDeg: 0,
         shadowMode: 'soft',
@@ -1459,22 +1483,22 @@ export function getWordVisualSpec(opts: {
 
     case 'st-font-snap':
       spec = {
-        displayText: isOn || isSpotlightKey ? word.toUpperCase() : word,
-        fontCss: isOn || isSpotlightKey ? impactFont : baseFont,
-        fontWeight: isOn || isSpotlightKey ? 700 : 500,
+        displayText: typeAccent ? word.toUpperCase() : word,
+        fontCss: typeAccent ? impactFont : baseFont,
+        fontWeight: typeAccent ? 700 : 500,
         fontStyle: 'normal',
-        color: isOn || isSpotlightKey ? accentColor : 'rgba(255, 255, 255, 0.92)',
+        color: typeAccent ? accentColor : 'rgba(255, 255, 255, 0.92)',
         backgroundColor: null,
         opacity: 1,
-        scale: isOn ? 1.2 : 1,
+        scale: isOn && typeAccent ? 1.12 : 1,
         translateYEm: 0,
         rotateDeg: 0,
-        shadowMode: isOn || isSpotlightKey ? 'heavy-outline' : 'soft',
+        shadowMode: typeAccent ? 'heavy-outline' : 'soft',
       };
       break;
 
     case 'st-kinetic-mix': {
-      const activeOrKey = isOn || isSpotlightKey;
+      const activeOrKey = (effectiveReveal === 'build' ? !isFuture : isOn) || isSpotlightKey;
       const useMono = activeOrKey && wordIndex % 2 === 1;
       const useSerif = activeOrKey && wordIndex % 2 === 0;
       spec = {
@@ -1566,7 +1590,7 @@ export function getWordVisualSpec(opts: {
         color: isOn
           ? getCaptionContrastInk(accentColor)
           : isPast
-            ? CAP_PALETTE[wordIndex % CAP_PALETTE.length]
+            ? '#e6e6ea'
             : '#ffffff',
         backgroundColor: isOn ? accentColor : null,
         opacity: !isOn && isFuture ? 0.92 : 1,
@@ -1599,7 +1623,7 @@ export function getWordVisualSpec(opts: {
         fontCss: baseFont,
         fontWeight: 800,
         fontStyle: 'normal',
-        color: CAP_PALETTE[wordIndex % CAP_PALETTE.length],
+        color: accentColor,
         backgroundColor: null,
         opacity: 1,
         scale: isOn ? 1.2 : 1,
@@ -1710,54 +1734,52 @@ export function getWordVisualSpec(opts: {
   }
 
   // Axis 2: Deterministic Frame-Time Entrance Effect
-  const wordDuration = Math.max(0.18, cueDurationSec);
-  const progress = Math.max(0, Math.min(1, cueElapsedSec / Math.min(0.32, wordDuration * 0.55)));
+  const wordEntrance = effectiveReveal === 'pop' || effectiveReveal === 'build';
+  const entranceTime = wordEntrance ? wordTime : cueElapsedSec;
+  const entranceSpan = wordEntrance ? wordInterval : cueDurationSec;
+  const progress = Math.max(0, Math.min(1, entranceTime / Math.max(0.001, Math.min(0.28, entranceSpan * 0.65))));
   const easeOut = 1 - Math.pow(1 - progress, 3);
+  const beat = isOn ? captionBeat(wordTime, Math.min(0.28, wordInterval)) : 0;
+  if (wordElapsedSec !== undefined && isOn && !usesHeadlineLayout(style, effect)) {
+    const strength = effectiveReveal === 'pop' ? 0.24 + beat * 0.48 : beat;
+    spec.scale = 1 + (spec.scale - 1) * strength;
+    spec.translateYEm *= strength;
+    spec.rotateDeg *= strength;
+  }
 
   if (effect === 'fadeIn') {
-    spec.opacity *= 0.75 + 0.25 * easeOut;
+    spec.opacity *= 0.65 + 0.35 * easeOut;
   } else if (effect === 'scaleUp') {
-    // Spring overshoot curve inspired by Reels / MrBeast pop
-    const punch = progress < 1 ? 0.86 + Math.sin(progress * Math.PI * 0.85) * 0.28 : 1;
-    spec.scale *= punch;
+    spec.scale *= 0.96 + 0.04 * easeOut;
   } else if (effect === 'bounce') {
-    if (isOn) {
-      spec.translateYEm = Math.min(spec.translateYEm, -0.18);
-      spec.scale = Math.max(spec.scale, 1.24);
-    } else if (progress < 1) {
-      spec.translateYEm += (1 - easeOut) * 0.22;
-    }
+    spec.translateYEm -= beat * 0.08;
+    spec.scale *= 1 + beat * 0.055;
   } else if (effect === 'maskSlide') {
-    spec.translateYEm += (1 - easeOut) * 0.25;
-    spec.opacity *= 0.75 + 0.25 * easeOut;
+    spec.translateYEm += (1 - easeOut) * 0.15;
+    spec.opacity *= 0.72 + 0.28 * easeOut;
   } else if (effect === 'flipUp') {
-    spec.translateYEm += (1 - easeOut) * 0.2;
-    spec.rotateDeg += (1 - easeOut) * -5;
+    spec.translateYEm += (1 - easeOut) * 0.12;
+    spec.rotateDeg += (1 - easeOut) * -3;
     spec.opacity *= 0.75 + 0.25 * easeOut;
   } else if (effect === 'wave') {
-    spec.translateYEm += Math.sin(currentTimeSec * 6 + wordIndex * 0.95) * 0.11;
+    const waveTime = cueElapsedSec - (wordIndex % 3) * 0.035;
+    spec.translateYEm -= captionBeat(waveTime, 0.32) * 0.07;
   } else if (effect === 'neonPulse') {
     spec.shadowMode = 'neon';
-    const pulse = 0.94 + Math.sin(currentTimeSec * 5 + wordIndex * 0.4) * 0.08;
-    spec.scale *= pulse;
-  } else if (effect === 'typewriter') {
-    if (isFuture) {
-      spec.opacity = Math.min(spec.opacity, 0.22);
-    } else if (isOn && cueElapsedSec < 0.35) {
-      const charCount = Math.max(1, Math.ceil(spec.displayText.length * Math.min(1, progress * 1.15)));
-      spec.displayText = spec.displayText.slice(0, charCount);
-    }
-  } else if (effect === 'scramble') {
-    if (isOn && progress < 0.85) {
-      const lockProgress = isPast ? 1 : isOn ? Math.min(1, progress + 0.3) : Math.min(1, progress);
-      const tickSeed = Math.floor(currentTimeSec * 18) + wordIndex * 13;
-      spec.displayText = scrambleString(spec.displayText, lockProgress, tickSeed);
+    spec.scale *= 1 + beat * 0.035;
+  } else if (effect === 'typewriter' || effect === 'scramble') {
+    if (isFuture) spec.opacity = Math.min(spec.opacity, 0.30);
+    if (isOn) {
+      const writeTime = Math.max(0.001, Math.min(wordInterval * 0.64, 0.09 + 0.025 * Array.from(word).length));
+      const writeProgress = Math.max(0, Math.min(1, wordTime / writeTime));
+      if (writeProgress < 1) {
+        if (effect === 'typewriter') spec.wipe = writeProgress;
+        else spec.displayText = scrambleString(spec.displayText, writeProgress, wordIndex * 13);
+      }
     }
   } else if (effect === 'glitch') {
-    if (progress < 0.7 || isOn) {
-      const jitterSeed = Math.sin((currentTimeSec * 31 + wordIndex * 17) * 2.1);
-      spec.glitchOffsetEm = jitterSeed * 0.14;
-    }
+    const offset = captionBeat(entranceTime, Math.min(0.17, entranceSpan)) * 0.095;
+    if (offset > 0.001) spec.glitchOffsetEm = offset;
   }
 
   const keyBeat = energetic && isOn && (
@@ -1767,11 +1789,8 @@ export function getWordVisualSpec(opts: {
     ))
   );
   if (keyBeat && wordElapsedSec != null && wordElapsedSec >= 0) {
-    const duration = Math.max(0.09, Math.min(0.28, wordDurationSec));
-    const progress = Math.min(1, wordElapsedSec / duration);
-    const pulse = progress < 0.25 ? progress * 4 : Math.pow((1 - progress) / 0.75, 2);
-    spec.scale *= 1 + 0.22 * pulse;
-    spec.translateYEm -= 0.07 * pulse;
+    spec.scale *= 1 + 0.14 * beat;
+    spec.translateYEm -= 0.04 * beat;
   }
 
   return spec;
@@ -2089,13 +2108,20 @@ export function createCaptionLayout(
         revealMode,
         effect,
         cueElapsedSec: 1,
-        wordElapsedSec: 0.06,
+        wordElapsedSec: 0.12,
         wordDurationSec: 0.24,
         isSpotlightKey: emphasis.has(index),
         emphasisRole: emphasis.get(index),
         isHeadlineWord,
       });
-      const textWidth = measureText(spec.displayText, `${spec.fontStyle} ${spec.fontWeight} 100px ${spec.fontCss}`);
+      const font = `${spec.fontStyle} ${spec.fontWeight} 100px ${spec.fontCss}`;
+      let textWidth = measureText(spec.displayText, font);
+      if (effect === 'scramble') {
+        const paintedWord = spec.displayText === word.toUpperCase() ? word.toUpperCase() : word;
+        for (let i = 0; i <= paintedWord.length; i++) {
+          textWidth = Math.max(textWidth, measureText(scrambleString(paintedWord, i / paintedWord.length, index * 13), font));
+        }
+      }
       const baseWidth = textWidth + wordPadding * 2;
       const scale = Math.max(1, spec.scale) * (effect === 'scaleUp' ? 1.14 : effect === 'neonPulse' ? 1.09 : 1);
       const rotation = Math.abs(spec.rotateDeg) + (effect === 'flipUp' ? 5 : 0);
@@ -2114,7 +2140,6 @@ export function createCaptionLayout(
   const pageSize = revealMode === 'pop' ? 1 : Number(config.wordsPerPage) || 4;
   const isDepth = config.style === 'st-behind-subject';
   const singleLineDepth = isDepth && revealMode === 'spotlight';
-  const stack = config.pageLayout === 'stack';
   const gap = clampWordSpacing(config.wordSpacing);
   const backdrop = getCaptionContainerSpec(config.style, effect, config.accentColor).hasFullLineBackdrop;
   const availableWidth = safeWidthEm - (backdrop ? 2 * CAPTION_LAYOUT.backdropPaddingX : 0);
@@ -2146,6 +2171,14 @@ export function createCaptionLayout(
         if (endsHeadlinePhrase(previous.word) || slots[nextWordIndex].start - previous.start - previous.duration > HEADLINE_PAUSE_SECONDS) break;
         nextWordIndex++;
       }
+    } else {
+      for (let index = firstWordIndex + 1; index < nextWordIndex; index++) {
+        const previous = slots[index - 1];
+        if (endsHeadlinePhrase(previous.word) || slots[index].start - previous.start - previous.duration > 0.45) {
+          nextWordIndex = index;
+          break;
+        }
+      }
     }
     const pageWords = slots.slice(firstWordIndex, nextWordIndex);
     const fullRow = makeRow(pageWords, 0);
@@ -2162,7 +2195,7 @@ export function createCaptionLayout(
         rows.push(makeRow([makeSlot(key.word, key.index, true)], 0, true));
         if (tail.length) rows.push(makeRow(tail, 0, false, 'end'));
       }
-    } else if (!stack && !singleLineDepth && pageWords.length > 1) {
+    } else if (!singleLineDepth && pageWords.length > 1) {
       if (isDepth && !Number(config.wordsPerPage)) {
         const split = Math.floor(pageWords.length / 2);
         rows = [makeRow(pageWords.slice(0, split), 0), makeRow(pageWords.slice(split), 1)];
@@ -2201,6 +2234,7 @@ export function getActiveCaptionPage(layout: CaptionLayout, activeWordIndex: num
 }
 
 export function getPreviousCaptionPage(layout: CaptionLayout, page: CaptionLayoutPage, previousLayout?: CaptionLayout): string {
+  if (page.rows.length !== 1) return '';
   const index = layout.pages.indexOf(page);
   const previous = index > 0 ? layout.pages[index - 1] : previousLayout?.pages.at(-1);
   return previous?.rows.flatMap(row => row.words.map(({ word }) => word)).join(' ') ?? '';
@@ -2212,8 +2246,9 @@ export function findPreviousCaption(captions: CaptionCue[], activeCue: CaptionCu
   const idx = sorted.findIndex((c) => c.id === activeCue.id);
   if (idx <= 0) return null;
   const prev = sorted[idx - 1];
-  // Only stack immediately preceding line within 2.5s so distant dialogue doesn't stack awkwardly
-  return activeCue.start - prev.end <= 2.5 ? prev : null;
+  // A gap or an overlapping edit should not carry unrelated words into a new phrase.
+  const gap = activeCue.start - prev.end;
+  return gap >= -0.002 && gap <= 0.75 ? prev : null;
 }
 
 export function getCaptionWordClock(caption: CaptionCue, currentTime: number, words = caption.text.trim().split(/\s+/).filter(Boolean)) {
@@ -2225,10 +2260,11 @@ export function getCaptionWordClock(caption: CaptionCue, currentTime: number, wo
     let index = timed.length - 1;
     while (index > 0 && currentTime + 0.005 < timed[index].start) index--;
     const word = timed[index];
-    return { index, elapsed: currentTime - word.start, duration: word.end - word.start };
+    return { index, elapsed: currentTime - word.start, duration: word.end - word.start,
+      interval: (timed[index + 1]?.start ?? caption.end) - word.start };
   }
   const index = Math.max(0, Math.min(words.length - 1, Math.floor(elapsed / wordDuration)));
-  return { index, elapsed: elapsed - index * wordDuration, duration: wordDuration };
+  return { index, elapsed: elapsed - index * wordDuration, duration: wordDuration, interval: wordDuration };
 }
 
 export function getActiveWordIndex(caption: CaptionCue, currentTime: number): number {

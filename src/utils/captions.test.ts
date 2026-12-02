@@ -338,7 +338,8 @@ test('featured preset settings use existing saved styles and create distinct cap
   assert.equal(getCaptionContainerSpec(fieldNotes.style, fieldNotes.effect, fieldNotes.accentColor).backdropColor, '#4a261be6');
   const typing = getWordVisualSpec({ ...fieldNotes, ...beat, cueElapsedSec: 0.04 });
   assert.match(typing.fontCss, /JetBrains Mono/);
-  assert.equal(typing.displayText, 's');
+  assert.equal(typing.displayText, 'spoken');
+  assert.ok(typing.wipe !== undefined && typing.wipe < 0.5);
 
   const candyWave = config('pack-candy-wave');
   const currentCandyWord = getWordVisualSpec({ ...candyWave, ...beat });
@@ -356,7 +357,7 @@ test('featured preset settings use existing saved styles and create distinct cap
   assert.match(serifBeat.fontCss, /Playfair Display/);
 });
 
-test('getWordVisualSpec supports zero-background minimal, cinema bar, and spoken-moment font switching', () => {
+test('getWordVisualSpec supports zero-background minimal and keeps key-word font accents', () => {
   const minimal = getWordVisualSpec({
     style: 'st-minimal',
     fontFamily: 'system',
@@ -384,6 +385,7 @@ test('getWordVisualSpec supports zero-background minimal, cinema bar, and spoken
     wordIndex: 1,
     activeWordIndex: 1,
     accentColor: '#22d3ee',
+    isSpotlightKey: true,
   });
   assert.match(inactiveSwitch.fontCss, /Manrope/);
   assert.equal(inactiveSwitch.fontStyle, 'normal');
@@ -399,6 +401,7 @@ test('getWordVisualSpec supports zero-background minimal, cinema bar, and spoken
     wordIndex: 2,
     activeWordIndex: 2,
     accentColor: '#ffd60a',
+    isSpotlightKey: true,
   });
   assert.match(activeSnap.fontCss, /Oswald/);
   assert.equal(activeSnap.displayText, 'NOW');
@@ -619,7 +622,7 @@ test('the font picker overrides single-font styles and keeps font-switch accents
     assert.equal(chosen.fontCss, getCaptionFontStack('system'));
   }
   assert.equal(getWordVisualSpec({ ...word, style: 'st-editorial' }).fontCss, getCaptionFontStack('editorial'));
-  assert.equal(getWordVisualSpec({ ...word, style: 'st-font-switch', fontFamily: 'mono' }).fontCss, getCaptionFontStack('editorial'));
+  assert.equal(getWordVisualSpec({ ...word, style: 'st-font-switch', fontFamily: 'mono', isSpotlightKey: true }).fontCss, getCaptionFontStack('editorial'));
   assert.equal(getWordVisualSpec({ ...word, style: 'st-font-switch', fontFamily: 'mono', activeWordIndex: 1 }).fontCss, getCaptionFontStack('mono'));
 });
 
@@ -847,15 +850,32 @@ test('stack uses one previous phrase and one current row, while pop follows sour
     ],
   };
   const config = { ...DEFAULT_STYLE_CONFIG, wordsPerPage: '2', pageLayout: 'stack' } as const;
-  const stack = createCaptionLayout(cue, config, 3, measureCaptionTestText);
-  const previous = createCaptionLayout({ ...cue, text: 'The phrase before this' }, config, 3, measureCaptionTestText);
+  const stack = createCaptionLayout(cue, config, 8, measureCaptionTestText);
+  const previous = createCaptionLayout({ ...cue, text: 'The phrase before this' }, config, 8, measureCaptionTestText);
   assert.ok(stack.pages.every(page => page.rows.length === 1));
   assert.equal(stack.pages[1].start, 4.5);
   assert.equal(getPreviousCaptionPage(stack, stack.pages[0], previous), 'before this');
   assert.equal(getPreviousCaptionPage(stack, stack.pages[1], previous), 'One two');
+  const narrow = createCaptionLayout(cue, config, 3, measureCaptionTestText);
+  assert.equal(narrow.pages[1].rows.length, 2);
+  assert.equal(getPreviousCaptionPage(narrow, narrow.pages[1], previous), '');
 
   const pop = createCaptionLayout(cue, { ...config, revealMode: 'pop' }, 3, measureCaptionTestText);
   assert.equal(pop.pages.length, 4);
   const page = getActiveCaptionPage(pop, getActiveWordIndex(cue, 4.51));
   assert.deepEqual(page?.rows[0].words.map(item => item.word), ['three']);
+});
+
+test('spoken motion settles before a fast word switch and later typewriter words still write in', () => {
+  const word = { ...DEFAULT_STYLE_CONFIG, word: 'first', wordIndex: 0, activeWordIndex: 0, wordStartSec: 1, wordIntervalSec: 0.075, wordDurationSec: 0.075 };
+  const frame = (time: number) => getWordVisualSpec({ ...word, style: 'st-bounce', effect: 'bounce',
+    wordElapsedSec: time - 1, currentTimeSec: time });
+  assert.equal(frame(1).scale, 1);
+  assert.ok(frame(1.0375).scale > 1);
+  assert.ok(Math.abs(frame(1.075).scale - 1) < 0.001);
+
+  const typing = getWordVisualSpec({ ...word, style: 'st-typewriter', effect: 'typewriter', revealMode: 'build',
+    word: 'आगे', wordIndex: 5, activeWordIndex: 5, cueElapsedSec: 1.45, wordElapsedSec: 0.02, currentTimeSec: 1.02 });
+  assert.equal(typing.displayText, 'आगे');
+  assert.ok(typing.wipe !== undefined && typing.wipe < 0.5);
 });

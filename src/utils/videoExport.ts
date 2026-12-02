@@ -323,7 +323,7 @@ export async function exportBurnedInWebM(
       const backdropPadY = containerSpec.hasFullLineBackdrop ? fontPx * CAPTION_LAYOUT.backdropPaddingY : 0;
       const lineGap = headlineStack ? 0 : fontPx * CAPTION_LAYOUT.lineGap;
       const backdropLight = sampleBackdrop?.(video, canvas.width, canvas.height, placement.anchor, placement.origin);
-      const { index: on, elapsed: wordElapsedSec, duration: wordDurationSec } = getCaptionWordClock(cue, currentTime);
+      const { index: on, elapsed: wordElapsedSec, duration: wordDurationSec, interval: wordIntervalSec } = getCaptionWordClock(cue, currentTime);
       const layout = getLayout(cue, fontPx);
       const page = getActiveCaptionPage(layout, on);
       const rows = page?.rows ?? [];
@@ -398,7 +398,8 @@ export async function exportBurnedInWebM(
             cueDurationSec: cueDuration,
             wordElapsedSec,
             wordDurationSec: headlineStack ? duration : wordDurationSec,
-            wordStartSec: headlineStack ? start : undefined,
+            wordIntervalSec,
+            wordStartSec: start,
             backdropLight,
             isSpotlightKey: layout.emphasis.has(index),
             emphasisRole: layout.emphasis.get(index),

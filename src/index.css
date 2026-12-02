@@ -177,6 +177,7 @@
   padding: .055em .12em;
   white-space: nowrap;
   border-radius: .22em;
+  mask-repeat: no-repeat;
 }
 
 .cap-overlay button.w {
@@ -187,7 +188,6 @@
 .st-headline-stack .w {
   padding-block: .04em;
   line-height: 1.06;
-  mask-repeat: no-repeat;
 }
 
 @theme inline {

@@ -23,7 +23,7 @@ import {
   ENTRANCE_EFFECT_OPTIONS,
   getCaptionPlacement,
   getCaptionPresetStyle,
-  getCaptionSpecimenTime,
+  getCaptionLookPreviewTime,
   REVEAL_MODE_OPTIONS,
   STYLE_PREVIEW_SAMPLE,
   TEXT_HEIGHT,
@@ -99,20 +99,20 @@ const POSITION_OPTIONS: { value: CaptionPosition; label: string }[] = [
 const EFFECT_DESCRIPTIONS: Record<EntranceEffect, string> = {
   none: 'Keeps the selected caption style without an added motion effect.',
   fadeIn: 'Brings in each phrase with a short fade.',
-  scaleUp: 'Pops each phrase into place with a quick burst of scale.',
+  scaleUp: 'Brings each phrase in with a short, controlled scale change.',
   bounce: 'Lifts and enlarges the spoken word as the phrase plays.',
   maskSlide: 'Slides the phrase up as it fades in.',
-  typewriter: 'Types in the beginning of a phrase and dims upcoming words.',
+  typewriter: 'Writes each word on its spoken beat and dims upcoming words.',
   scramble: 'Decodes letters as the phrase appears.',
   glitch: 'Adds a brief red and cyan offset around the letters.',
   flipUp: 'Tilts the phrase into place as it slides up.',
-  wave: 'Moves words up and down in a rolling wave.',
-  neonPulse: 'Adds a glow and gently pulses the words.',
+  wave: 'Lifts the first words in a short wave as the phrase arrives.',
+  neonPulse: 'Keeps the glow steady with a gentle pulse on spoken words.',
 };
 
-function CaptionMotionPreview({ cue, config, playing }: { cue: CaptionCue; config: StyleConfig; playing: boolean }) {
+function CaptionMotionPreview({ cue, previousCue, config, playing }: { cue: CaptionCue; previousCue?: CaptionCue; config: StyleConfig; playing: boolean }) {
   const duration = Math.max(0.2, cue.end - cue.start);
-  const [elapsed, setElapsed] = useState(() => playing ? 0.025 : getCaptionSpecimenTime(cue, config.style) - cue.start);
+  const [elapsed, setElapsed] = useState(() => playing ? 0.025 : getCaptionLookPreviewTime(cue, config) - cue.start);
 
   useEffect(() => {
     if (!playing) return;
@@ -126,7 +126,7 @@ function CaptionMotionPreview({ cue, config, playing }: { cue: CaptionCue; confi
     return () => window.clearInterval(timer);
   }, [duration, playing]);
 
-  return <CaptionOverlay cue={cue} currentTime={cue.start + Math.min(elapsed, duration)} config={config} />;
+  return <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={cue.start + Math.min(elapsed, duration)} config={config} />;
 }
 
 function StyleOptions({ label, value, icon, children }: { label: string; value?: string; icon: ReactNode; children: ReactNode }) {
@@ -329,7 +329,7 @@ export function StylePanel({
         {previewOpen && (
           <div className="caption-look-player">
             <div data-testid="live-style-preview" className="caption-look-live" aria-hidden="true">
-              <CaptionMotionPreview key={`${previewCue.id}_${replayKey}`} cue={previewCue} config={displayedConfig} playing={animating} />
+              <CaptionMotionPreview key={`${previewCue.id}_${replayKey}`} cue={previewCue} previousCue={!hasOwnCaption && displayedConfig.pageLayout === 'stack' ? STYLE_PREVIEW_SAMPLE : undefined} config={displayedConfig} playing={animating} />
             </div>
             <div className="caption-look-transport">
               <span>{hasOwnCaption ? 'Your caption' : 'Sample caption'}</span>
@@ -398,7 +398,8 @@ export function StylePanel({
               }}
             >
               <span className="caption-look-specimen" aria-hidden="true">
-                <CaptionOverlay cue={cue} currentTime={look.intent === 'context' ? getCaptionSpecimenTime(cue, config.style) : 1.04} config={config} />
+                <CaptionOverlay cue={cue} previousCue={config.pageLayout === 'stack' ? STYLE_PREVIEW_SAMPLE : undefined}
+                  currentTime={getCaptionLookPreviewTime(cue, config)} config={config} />
                 <span className="caption-look-indicator">
                   {isApplied ? <Check size={12} /> : <Play size={10} />}
                 </span>
