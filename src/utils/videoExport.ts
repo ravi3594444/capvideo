@@ -13,13 +13,15 @@ import {
   getPreviousCaptionPage,
   getWordVisualSpec,
   isNegativeEmphasisWord,
+  prepareHeadlineCues,
   resolveEffectiveEffect,
   resolveEffectiveReveal,
   type AspectRatio,
   type CaptionCue,
   type StyleConfig,
 } from './captions';
-import { CAPTION_DEPTH_OUTLINE, drawCaptionText, getCaptionWordPaint } from './captionPaint';
+import { CAPTION_DEPTH_OUTLINE, drawCaptionText, drawWipedCaptionText, getCaptionWordPaint } from './captionPaint';
+import { createHeadlineBackdropSampler } from './headlineStack';
 import type { AudioGraphHandle, NoiseCleanStrength } from './audioEngine';
 
 export const VIDEO_EXPORT_DIMENSIONS = {
@@ -72,7 +74,7 @@ function snapshotVideo(video: HTMLVideoElement, target: CanvasRenderingContext2D
 async function loadCaptionFonts(captions: CaptionCue[], config: StyleConfig) {
   const fonts = new Set<string>();
   const text = captions.map(cue => cue.text).join('');
-  const glyphs = [...new Set(config.style === 'st-headline-stack' ? text + text.toUpperCase() : text)].join('');
+  const glyphs = [...new Set(text)].join('');
   if (!glyphs) return;
   for (const wordIndex of [0, 1]) {
     for (const activeWordIndex of [wordIndex - 1, wordIndex, wordIndex + 1]) {
@@ -273,10 +275,14 @@ export async function exportBurnedInWebM(
   const effectiveReveal = resolveEffectiveReveal(styleConfig);
   const effectiveEffect = resolveEffectiveEffect(styleConfig);
   const spotlightAuto = styleConfig.spotlightAuto ?? true;
-  const pageLayout = styleConfig.style === 'st-headline-stack' ? 'replace' : styleConfig.pageLayout ?? 'replace';
+  const headlineStack = styleConfig.style === 'st-headline-stack';
+  const renderCaptions = headlineStack ? prepareHeadlineCues(captions) : captions;
+  const pageLayout = headlineStack ? 'replace' : styleConfig.pageLayout ?? 'replace';
   const containerSpec = getCaptionContainerSpec(styleConfig.style, effectiveEffect, styleConfig.accentColor);
   const safeWidth = canvas.width * CAPTION_LAYOUT.safeWidth;
   const placement = getCaptionPlacement(styleConfig);
+  const sampleBackdrop = headlineStack ? createHeadlineBackdropSampler() : null;
+  let wipeContext: CanvasRenderingContext2D | undefined;
   const layouts = new Map<CaptionCue, ReturnType<typeof createCaptionLayout>>();
 
   const getLayout = (cue: CaptionCue, fontPx: number) => {
@@ -313,7 +319,8 @@ export async function exportBurnedInWebM(
       const fontPx = styleConfig.fontSize * block.fontScale * canvas.width / 340;
       const backdropPadX = containerSpec.hasFullLineBackdrop ? fontPx * CAPTION_LAYOUT.backdropPaddingX : 0;
       const backdropPadY = containerSpec.hasFullLineBackdrop ? fontPx * CAPTION_LAYOUT.backdropPaddingY : 0;
-      const lineGap = fontPx * CAPTION_LAYOUT.lineGap;
+      const lineGap = headlineStack ? 0 : fontPx * CAPTION_LAYOUT.lineGap;
+      const backdropLight = sampleBackdrop?.(video, canvas.width, canvas.height, placement.anchor, placement.origin);
       const { index: on, elapsed: wordElapsedSec, duration: wordDurationSec } = getCaptionWordClock(cue, currentTime);
       const layout = getLayout(cue, fontPx);
       const page = getActiveCaptionPage(layout, on);
@@ -371,10 +378,11 @@ export async function exportBurnedInWebM(
       for (const row of rows) {
         const px = fontPx * row.scale;
         const wordGapPx = px * clampWordSpacing(styleConfig.wordSpacing);
-        let cursor = -row.width * fontPx / 2;
-        for (const { word, index, width } of row.words) {
-          const x = cursor + width * px / 2;
-          cursor += width * px + wordGapPx;
+        const rowWidth = row.width * fontPx;
+        let cursor = row.align === 'start' ? -boxWidth / 2 : row.align === 'end' ? boxWidth / 2 - rowWidth : -rowWidth / 2;
+        for (const { word, index, width: slotWidth, start, duration } of row.words) {
+          const x = cursor + slotWidth * px / 2;
+          cursor += slotWidth * px + wordGapPx;
           const y = rowTop + row.height * fontPx / 2;
           const spec = getWordVisualSpec({
             ...styleConfig,
@@ -386,7 +394,9 @@ export async function exportBurnedInWebM(
             cueElapsedSec: cueElapsed,
             cueDurationSec: cueDuration,
             wordElapsedSec,
-            wordDurationSec,
+            wordDurationSec: headlineStack ? duration : wordDurationSec,
+            wordStartSec: headlineStack ? start : undefined,
+            backdropLight,
             isSpotlightKey: layout.emphasis.has(index),
             emphasisRole: layout.emphasis.get(index),
             isHeadlineWord: row.headline || index === layout.headlineIndex,
@@ -416,7 +426,18 @@ export async function exportBurnedInWebM(
             ctx.fill();
           }
 
-          drawCaptionText(ctx, spec.displayText, px, color, getCaptionWordPaint(spec, color));
+          const paint = getCaptionWordPaint(spec, color);
+          if (spec.wipe !== undefined && !wipeContext) {
+            const layer = document.createElement('canvas');
+            layer.width = canvas.width;
+            layer.height = canvas.height;
+            wipeContext = layer.getContext('2d') ?? undefined;
+          }
+          if (spec.wipe !== undefined && wipeContext) {
+            drawWipedCaptionText(ctx, wipeContext, spec.displayText, px, color, paint, spec.wipe, slotWidth * px);
+          } else {
+            drawCaptionText(ctx, spec.displayText, px, color, paint);
+          }
           ctx.restore();
         }
         rowTop += row.height * fontPx + lineGap;
@@ -457,7 +478,7 @@ export async function exportBurnedInWebM(
       return;
     }
     if (!foreground || time - lastFrameTime >= 1 / 32) {
-      const cue = findActiveCaption(captions, time);
+      const cue = findActiveCaption(renderCaptions, time);
       try {
         let source: HTMLCanvasElement | HTMLVideoElement = video;
         if (foreground && cue) {

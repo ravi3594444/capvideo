@@ -40,6 +40,7 @@ import {
   getWordVerticalPadding,
   mergeCaptionWithNext,
   parseSrt,
+  prepareHeadlineCues,
   redoCaptionHistory,
   shiftCaptions,
   snapCueStartToTime,
@@ -729,16 +730,18 @@ test('Focus Cut shows key colors and steady glow from the first visible frame', 
   assert.ok(getCaptionGlow(before[1].color)[2].color.startsWith(focus.accentColor));
 });
 
-test('Headline Stack picks an exact word in each phrase and keeps the subtitle in spoken order', () => {
+test('Headline Stack keeps spoken words in order across three aligned rows', () => {
   const config = getCaptionPresetStyle(CURATED_PRESET_PACKS.find(look => look.id === 'pack-headline-stack')!);
   const text = 'It takes quiet practice and practice takes patience';
   const cue = { id: 'stack', start: 0, end: 8, text, keyWords: storeCaptionEmphasis(text, [{ index: 5, role: 'key' }]) };
   const layout = createCaptionLayout(cue, config, 14, measureCaptionTestText);
-  assert.deepEqual(layout.pages.map(page => page.rows.map(row => row.words.map(item => item.word))), [
-    [['It', 'takes', 'quiet', 'practice']], [['practice'], ['and', 'practice', 'takes', 'patience']],
+  const rows = layout.pages[0].rows;
+  assert.deepEqual(rows.map(row => row.words.map(item => item.word)), [
+    ['It', 'takes', 'quiet', 'practice', 'and'], ['practice'], ['takes', 'patience'],
   ]);
-  assert.equal(layout.pages[1].rows[0].words[0].index, 5);
-  assert.ok(layout.pages[1].rows[0].scale > layout.pages[1].rows[1].scale);
+  assert.deepEqual(rows.map(row => row.align), ['start', undefined, 'end']);
+  assert.equal(rows[1].words[0].index, 5);
+  assert.ok(rows[1].scale > rows[0].scale * 2);
   assert.ok(layout.pages.every(page => page.rows.every(row => row.width <= 14.001)));
   const single = createCaptionLayout({ ...cue, text: 'Unbelievable.', keyWords: ['unbelievable'] }, config, 6, measureCaptionTestText);
   assert.equal(single.pages[0].rows.length, 1);
@@ -746,23 +749,50 @@ test('Headline Stack picks an exact word in each phrase and keeps the subtitle i
   assert.ok(single.pages[0].rows[0].width <= 6.001);
 });
 
-test('Headline Stack holds a painted word and restores custom effects from a draft', () => {
+test('Headline Stack joins short cues into a phrase while keeping source times and edits', () => {
+  const config = getCaptionPresetStyle(CURATED_PRESET_PACKS.find(look => look.id === 'pack-headline-stack')!);
+  const first = { id: 'first', start: 0, end: 1.1, text: 'A little extra' };
+  const second = { id: 'second', start: 1.2, end: 3, text: 'practice can change your week.', keyWords: ['practice'], wordTiming: [
+    { text: 'practice', start: 0.1, end: 0.37 }, { text: 'can', start: 0.39, end: 0.48 }, { text: 'change', start: 0.49, end: 0.6 },
+    { text: 'your', start: 0.65, end: 0.75 }, { text: 'week.', start: 0.8, end: 1 },
+  ] };
+  const next = { id: 'next', start: 3.25, end: 4.5, text: 'You can do it.' };
+  const rendered = prepareHeadlineCues([first, second, next]);
+  assert.equal(rendered.length, 2);
+  assert.equal(rendered[0].sourceByWord?.[3], second);
+  assert.equal(rendered[0].sourceByWord?.[2], first);
+  const layout = createCaptionLayout(rendered[0], config, 20, measureCaptionTestText);
+  const title = layout.pages[0].rows[1].words[0];
+  assert.equal(title.word, 'practice');
+  assert.ok(Math.abs(title.start - 1.38) < 0.0001);
+  assert.equal(createCaptionLayout(rendered[1], config, 20, measureCaptionTestText).pages[0].rows[0].headline, false);
+  assert.equal(prepareHeadlineCues([first, { ...second, start: 1.8 }]).length, 2);
+  assert.equal(prepareHeadlineCues([first, { ...second, start: 0.9 }]).length, 2);
+});
+
+test('Headline Stack reveals a painted word on its own timing and holds the glow through the phrase', () => {
   const config = { ...getCaptionPresetStyle(CURATED_PRESET_PACKS.find(look => look.id === 'pack-headline-stack')!),
     headline: { ...DEFAULT_HEADLINE_SETTINGS, glow: 72, supportColor: '#f5eada', stroke: false, shadow: false } };
-  const opts = { ...config, word: 'rhythm.', wordIndex: 2, activeWordIndex: 0, isHeadlineWord: true };
-  const first = getWordVisualSpec({ ...opts, cueElapsedSec: 0 });
-  const last = getWordVisualSpec({ ...opts, cueElapsedSec: 0.8, activeWordIndex: 2 });
-  assert.equal(first.displayText, 'RHYTHM');
+  const opts = { ...config, word: 'rhythm', wordIndex: 2, activeWordIndex: 2, wordStartSec: 0.6, isHeadlineWord: true };
+  assert.equal(getWordVisualSpec({ ...opts, currentTimeSec: 0.5, cueElapsedSec: 0.5 }).isHidden, true);
+  const first = getWordVisualSpec({ ...opts, currentTimeSec: 0.61, cueElapsedSec: 0.61 });
+  const last = getWordVisualSpec({ ...opts, currentTimeSec: 1.2, cueElapsedSec: 1.2, activeWordIndex: 3 });
+  assert.equal(first.displayText, 'rhythm');
   assert.equal(first.color, config.accentColor);
   assert.equal(last.color, first.color);
   assert.equal(first.opacity, 1);
-  assert.equal(last.translateYEm, 0);
+  assert.ok(first.wipe && first.wipe < 0.4);
+  assert.equal(last.wipe, undefined);
+  assert.equal(last.isHidden, false);
   assert.deepEqual(getCaptionWordPaint(first), getCaptionWordPaint(last));
   assert.equal(getCaptionWordPaint(first).stroke, undefined);
   assert.equal(getCaptionWordPaint(first).shadows.length, 2);
-  const support = getWordVisualSpec({ ...opts, isHeadlineWord: false });
+  const support = getWordVisualSpec({ ...opts, currentTimeSec: 1, isHeadlineWord: false });
   assert.equal(support.color, '#f5eada');
-  assert.deepEqual(getCaptionWordPaint(support).shadows, []);
+  assert.ok(support.glow!.strength < first.glow!.strength);
+  const bright = getWordVisualSpec({ ...opts, headline: { ...config.headline, stroke: true }, backdropLight: 1, currentTimeSec: 1.2 });
+  assert.ok(bright.glow!.strength < first.glow!.strength);
+  assert.ok(getCaptionWordPaint(bright).stroke);
   const raw = serializeStudioDraft({ projectTitle: 'Stack', aspect: 'r916', language: 'en-US', loopClip: false,
     styleConfig: config, captions: [], updatedAt: 0 });
   assert.deepEqual(parseStudioDraft(raw)?.styleConfig.headline, config.headline);

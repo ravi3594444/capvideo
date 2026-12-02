@@ -77,6 +77,41 @@ export function captionShadowCss(shadow: CaptionShadow): string {
   return `${shadow.offsetXEm ?? 0}em ${shadow.offsetYEm ?? 0}em ${shadow.blurEm}em ${shadow.color}`;
 }
 
+const WIPE_FEATHER = 0.13;
+
+export function captionWipeCss(progress: number): string {
+  return `linear-gradient(to right, #000 ${Math.max(0, progress - WIPE_FEATHER) * 100}%, transparent ${progress * 100}%)`;
+}
+
+export function drawWipedCaptionText(
+  ctx: CanvasRenderingContext2D, scratch: CanvasRenderingContext2D, text: string, px: number, ink: string,
+  paint: ReturnType<typeof getCaptionWordPaint>, progress: number, wordWidth: number,
+) {
+  scratch.clearRect(0, 0, scratch.canvas.width, scratch.canvas.height);
+  scratch.save();
+  scratch.setTransform(ctx.getTransform());
+  scratch.font = ctx.font;
+  scratch.textAlign = ctx.textAlign;
+  scratch.textBaseline = ctx.textBaseline;
+  scratch.globalAlpha = ctx.globalAlpha;
+  drawCaptionText(scratch, text, px, ink, paint);
+  scratch.globalAlpha = 1;
+  const mask = scratch.createLinearGradient(-wordWidth / 2, 0, wordWidth / 2, 0);
+  mask.addColorStop(Math.max(0, progress - WIPE_FEATHER), '#000');
+  mask.addColorStop(progress, 'transparent');
+  scratch.globalCompositeOperation = 'destination-in';
+  scratch.fillStyle = mask;
+  const padding = px * 2;
+  scratch.fillRect(-wordWidth / 2 - padding, -padding, wordWidth + 2 * padding, 2 * padding);
+  scratch.restore();
+
+  ctx.save();
+  ctx.resetTransform();
+  ctx.globalAlpha = 1;
+  ctx.drawImage(scratch.canvas, 0, 0);
+  ctx.restore();
+}
+
 export function drawCaptionText(
   ctx: CanvasRenderingContext2D, text: string, px: number, ink: string,
   { stroke, shadows }: { stroke?: CaptionStroke; shadows: readonly CaptionShadow[] },

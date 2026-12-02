@@ -59,7 +59,7 @@ function GalleryTemplateCard({ template, selected, reducedMotion, onSelect }: {
   const cue = presetCue ?? (!reducedMotion && auditioning
     ? findActiveCaption(galleryPreviewCues, time) ?? galleryPreviewCues[0]
     : galleryPreviewCues[0]);
-  const previewTime = template.category === 'context' ? getCaptionSpecimenTime(cue) : stillPreviewTime;
+  const previewTime = template.category === 'context' ? getCaptionSpecimenTime(cue, template.style.style) : stillPreviewTime;
   return (
     <button
       type="button"
@@ -101,7 +101,7 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
     return [{ ...first, text: template.sampleText, keyWords: undefined }, ...rest];
   }, [template.sampleText]);
   const showStill = reducedMotion && playOverride === null;
-  const sampleTime = template.category === 'context' ? getCaptionSpecimenTime(previewCues[0]) : stillPreviewTime;
+  const sampleTime = template.category === 'context' ? getCaptionSpecimenTime(previewCues[0], template.style.style) : stillPreviewTime;
 
   useEffect(() => {
     const video = videoRef.current;
@@ -181,7 +181,7 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
           <source src={previewVideoUrl} type="video/mp4" />
         </video>
         <div className="gallery-video-gradient" aria-hidden="true" />
-        {cue && <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={previewTime} config={template.style} subjectOutline ariaHidden />}
+        {cue && <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={previewTime} config={template.style} backdropVideo={videoRef} subjectOutline ariaHidden />}
         {behindSubject && (
           <SubjectForeground videoRef={videoRef} source={previewVideoUrl} />
         )}

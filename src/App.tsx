@@ -49,6 +49,7 @@ import {
   DEFAULT_STYLE_CONFIG,
   findStylePreviewCaption,
   parseSrt,
+  prepareHeadlineCues,
   redoCaptionHistory,
   undoCaptionHistory,
   type AspectRatio,
@@ -199,6 +200,8 @@ function StudioApp() {
   const stageStyleConfig = previewStyleState?.config ?? styleConfig;
 
   const captions = captionHistory.present;
+  const renderCaptions = useMemo(() => stageStyleConfig.style === 'st-headline-stack' ? prepareHeadlineCues(captions) : captions,
+    [captions, stageStyleConfig.style]);
   const canUndo = captionHistory.past.length > 0;
   const canRedo = captionHistory.future.length > 0;
 
@@ -226,7 +229,7 @@ function StudioApp() {
   const [fileInfo, setFileInfo] = useState('No video yet');
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
-  const stylePreviewCue = inspectorTab === 'style' ? findStylePreviewCaption(captions, currentTime) : null;
+  const stylePreviewCue = inspectorTab === 'style' ? findStylePreviewCaption(renderCaptions, currentTime) : null;
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -971,6 +974,7 @@ function StudioApp() {
                       trimEnd={trimEnd}
                       aspect={aspect}
                       captions={captions}
+                      renderCaptions={renderCaptions}
                       styleConfig={stageStyleConfig}
                       stylePreviewCue={previewStyleState ? stylePreviewCue : null}
                       previewLabel={isCompact ? previewStyleState?.label ?? null : null}

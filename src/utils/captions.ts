@@ -1,7 +1,7 @@
 import { getCaptionWords, validateEmphasis, type CaptionEmphasis, type EmphasisRole } from '../../shared/captionEmphasis.ts';
 import { CONTEXT_PRESET_PACKS, getContextWordSpec, usesContextEmphasis } from './contextLooks.ts';
 import { getCaptionContrastInk, isLightColor } from './captionPaint.ts';
-import { DEFAULT_HEADLINE_SETTINGS, type HeadlineSettings } from './headlineStack.ts';
+import { DEFAULT_HEADLINE_SETTINGS, HEADLINE_PAUSE_SECONDS, HEADLINE_PHRASE_WORDS, HEADLINE_WORD_PADDING, type HeadlineSettings } from './headlineStack.ts';
 
 export type AspectRatio = 'r916' | 'r11' | 'r169';
 export type CaptionStyle =
@@ -54,6 +54,10 @@ export interface CaptionCue {
   wordTiming?: WordTokenTimed[];
 }
 
+export interface CaptionRenderCue extends CaptionCue {
+  sourceByWord?: CaptionCue[];
+}
+
 export const STYLE_PREVIEW_SAMPLE: CaptionCue = {
   id: 'preview_demo',
   start: 0,
@@ -104,7 +108,7 @@ export function getCaptionPlacement(config: Pick<StyleConfig, 'position' | 'vert
       ? { anchor: 0.32, origin: 0.5, safeHeight: 0.52, followSubject: true }
       : { anchor: 0.5, origin: 0.5, safeHeight: 0.92 };
   }
-  if (config.position === 'pos-third') return { anchor: 0.74, origin: 1, safeHeight: 0.72 };
+  if (config.position === 'pos-third') return { anchor: config.style === 'st-headline-stack' ? 0.66 : 0.74, origin: 1, safeHeight: 0.72 };
   return { anchor: 0.94, origin: 1, safeHeight: 0.92 };
 }
 
@@ -243,11 +247,11 @@ export const CAPTION_STYLE_CATALOG: CaptionStyleMeta[] = [
     id: 'st-headline-stack',
     category: 'creator',
     label: 'Headline Stack',
-    desc: 'A bold keyword above the spoken line',
+    desc: 'Spoken phrases build around a glowing keyword',
     noBackground: true,
     defaultReveal: 'spotlight',
     defaultEffect: 'maskSlide',
-    defaultFont: 'impact',
+    defaultFont: 'manrope',
   },
   {
     id: 'st-minimal',
@@ -949,14 +953,18 @@ function readCaptionEmphasis(keys: string[] | undefined, words: string[]): Capti
   }), words, false, STORED_EMPHASIS_LIMIT);
 }
 
-export function getCaptionEmphasis(cue: Pick<CaptionCue, 'text' | 'keyWords'>, spotlightAuto = true, words = getCaptionWords(cue.text)): CaptionEmphasis[] {
+function getExplicitCaptionEmphasis(cue: Pick<CaptionCue, 'keyWords'>, words: string[]): CaptionEmphasis[] | undefined {
   if (Array.isArray(cue.keyWords) && !cue.keyWords[0]?.startsWith(EMPHASIS_STORAGE_PREFIX)) {
     const keys = new Set(cue.keyWords.map(normalizeToken).filter(Boolean));
     return words.flatMap((word, index) => keys.has(normalizeToken(word))
       ? [{ index, role: localEmphasisRole(normalizeToken(word), normalizeToken(words[index - 1] ?? '')) }]
       : []);
   }
-  return readCaptionEmphasis(cue.keyWords, words) ?? (spotlightAuto ? suggestCaptionEmphasis(cue.text, words) : []);
+  return readCaptionEmphasis(cue.keyWords, words);
+}
+
+export function getCaptionEmphasis(cue: Pick<CaptionCue, 'text' | 'keyWords'>, spotlightAuto = true, words = getCaptionWords(cue.text)): CaptionEmphasis[] {
+  return getExplicitCaptionEmphasis(cue, words) ?? (spotlightAuto ? suggestCaptionEmphasis(cue.text, words) : []);
 }
 
 export function getCaptionSpotlightWords(cue: Pick<CaptionCue, 'text' | 'keyWords'>, spotlightAuto = true): string[] {
@@ -989,7 +997,8 @@ export function toggleCueKeyWord(cue: CaptionCue, rawWord: string, spotlightAuto
   return { ...cue, keyWords: storeCaptionEmphasis(cue.text, next) };
 }
 
-export function getCaptionSpecimenTime(cue: CaptionCue): number {
+export function getCaptionSpecimenTime(cue: CaptionCue, style?: CaptionStyle): number {
+  if (style === 'st-headline-stack') return cue.end - Math.min(0.06, (cue.end - cue.start) * 0.04);
   const words = getCaptionWords(cue.text);
   const pick = getCaptionEmphasis(cue, true, words).at(-1);
   if (pick) {
@@ -1077,6 +1086,53 @@ function cueToTimedTokens(cue: CaptionCue, words = getCaptionWords(cue.text)): W
 
 export function cuesToTimedTokens(cues: CaptionCue[]): WordTokenTimed[] {
   return cues.slice().sort((a, b) => a.start - b.start).flatMap(cue => cueToTimedTokens(cue));
+}
+
+function endsHeadlinePhrase(word: string) {
+  return /[.!?;…。！？।][\p{Pe}\p{Pf}"']*$/u.test(word) && !TITLE_ABBREVIATIONS.has(word.toLowerCase());
+}
+
+export function prepareHeadlineCues(captions: CaptionCue[]): CaptionRenderCue[] {
+  const phrases: { cues: CaptionCue[]; tokens: WordTokenTimed[]; picks: CaptionEmphasis[]; hasExplicitPicks: boolean }[] = [];
+  for (const cue of captions.slice().sort((a, b) => a.start - b.start)) {
+    const words = getCaptionWords(cue.text);
+    const tokens = cueToTimedTokens(cue, words);
+    const picks = getExplicitCaptionEmphasis(cue, words);
+    const previous = phrases.at(-1);
+    const previousCue = previous?.cues.at(-1);
+    const previousWord = previous?.tokens.at(-1);
+    const joins = previous && previousCue && previousWord && tokens.length > 0
+      && !endsHeadlinePhrase(previousWord.text)
+      && cue.start >= previousCue.end
+      && tokens[0].start - previousWord.end <= HEADLINE_PAUSE_SECONDS
+      && cue.end - previous.cues[0].start <= 4.5
+      && previous.tokens.length + tokens.length <= HEADLINE_PHRASE_WORDS;
+
+    if (!previous || !joins) {
+      phrases.push({ cues: [cue], tokens, picks: picks ?? [], hasExplicitPicks: picks !== undefined });
+      continue;
+    }
+    const offset = previous.tokens.length;
+    previous.cues.push(cue);
+    previous.tokens.push(...tokens);
+    if (picks) {
+      previous.picks.push(...picks.map(pick => ({ ...pick, index: pick.index + offset })));
+      previous.hasExplicitPicks = true;
+    }
+  }
+
+  return phrases.map(({ cues, tokens, picks, hasExplicitPicks }) => {
+    const first = cues[0];
+    if (cues.length === 1) return first;
+    const text = tokens.map(token => token.text).join(' ');
+    return {
+      ...attachWordTiming({
+        ...first, text, end: cues[cues.length - 1].end,
+        keyWords: hasExplicitPicks ? storeCaptionEmphasis(text, picks) : undefined,
+      }, tokens),
+      sourceByWord: cues.flatMap(cue => getCaptionWords(cue.text).map(() => cue)),
+    };
+  });
 }
 
 type WordWithEmphasis = WordTokenTimed & { emphasis?: EmphasisRole | null };
@@ -1209,6 +1265,7 @@ export interface WordVisualSpec {
   outlineColor?: string;
   outlineWidthEm?: number;
   glow?: { strength: number; spread: number };
+  wipe?: number;
   borderRadiusEm?: number;
 }
 
@@ -1244,6 +1301,8 @@ export function getWordVisualSpec(opts: {
   cueDurationSec?: number;
   wordElapsedSec?: number;
   wordDurationSec?: number;
+  wordStartSec?: number;
+  backdropLight?: number;
   isSpotlightKey?: boolean;
   emphasisRole?: EmphasisRole;
   isHeadlineWord?: boolean;
@@ -1284,24 +1343,30 @@ export function getWordVisualSpec(opts: {
 
   if (style === 'st-headline-stack') {
     const { supportColor, glow, spread, stroke, shadow } = opts.headline ?? DEFAULT_HEADLINE_SETTINGS;
-    const progress = Math.max(0, Math.min(1, cueElapsedSec / Math.min(0.22, cueDurationSec * 0.4)));
-    const remaining = (1 - progress) ** 3;
-    const title = word.replace(/^[\p{Ps}\p{Pi}"']+|[\p{Pe}\p{Pf}.,!?…;:"']+$/gu, '') || word;
+    const elapsed = opts.wordStartSec === undefined ? cueElapsedSec : currentTimeSec - opts.wordStartSec;
+    const timeLeft = Math.max(0.06, cueDurationSec - cueElapsedSec + elapsed);
+    const revealTime = isHeadlineWord ? Math.min(0.38, Math.max(0.22, wordDurationSec * 0.9), timeLeft * 0.62) : 0.09;
+    const progress = Math.max(0, Math.min(1, elapsed / revealTime));
+    const contrast = opts.backdropLight ?? 0;
+    const glowStrength = (glow / 100) * (isHeadlineWord ? 1 - contrast * 0.22 : 0.36 * (1 - contrast * 0.8));
     return {
-      displayText: isHeadlineWord ? title.toUpperCase() : word,
-      fontCss: isHeadlineWord ? baseFont : getCaptionFontStack('manrope'),
-      fontWeight: isHeadlineWord ? 700 : 720,
+      displayText: word,
+      fontCss: baseFont,
+      fontWeight: isHeadlineWord ? 800 : 650,
       fontStyle: 'normal',
       color: isHeadlineWord ? accentColor : supportColor,
       backgroundColor: null,
-      opacity: effect === 'fadeIn' ? 1 - remaining * 0.28 : 1,
+      opacity: effect === 'fadeIn' ? 0.54 + 0.46 * progress : 1,
       scale: 1,
-      translateYEm: isHeadlineWord && effect === 'maskSlide' ? remaining * 0.16 : 0,
+      translateYEm: 0,
       rotateDeg: 0,
       shadowMode: shadow ? 'soft' : 'none',
-      outlineColor: stroke ? '#121214' : undefined,
-      outlineWidthEm: isHeadlineWord ? 0.052 : 0.075,
-      glow: isHeadlineWord && glow > 0 ? { strength: glow / 100, spread: spread / 100 } : undefined,
+      outlineColor: stroke ? '#101411' : undefined,
+      outlineWidthEm: isHeadlineWord ? 0.02 + contrast * 0.065 : 0.025 + contrast * 0.095,
+      glow: glowStrength > 0 ? { strength: glowStrength, spread: spread / 100 * (isHeadlineWord ? 1 : 0.58) } : undefined,
+      wipe: isHeadlineWord && effect === 'maskSlide' && progress < 1
+        ? 0.19 + 0.81 * progress * (2 - progress) : undefined,
+      isHidden: elapsed < -0.002,
       isSpotlightKey: isHeadlineWord,
     };
   }
@@ -1883,18 +1948,18 @@ export function captionsFromText(text: string, spanStart: number, spanEnd: numbe
   return out;
 }
 
-export function findActiveCaption(captions: CaptionCue[], currentTime: number): CaptionCue | null {
-  let active: CaptionCue | null = null;
+export function findActiveCaption<T extends CaptionCue>(captions: T[], currentTime: number): T | null {
+  let active: T | null = null;
   for (const cue of captions) {
     if (currentTime >= cue.start && currentTime < cue.end && (!active || cue.start > active.start)) active = cue;
   }
   return active;
 }
 
-export function findStylePreviewCaption(captions: CaptionCue[], currentTime: number): CaptionCue {
-  let closest = STYLE_PREVIEW_SAMPLE;
+export function findStylePreviewCaption(captions: CaptionRenderCue[], currentTime: number): CaptionRenderCue {
+  let closest: CaptionRenderCue = STYLE_PREVIEW_SAMPLE;
   let closestDistance = Infinity;
-  let active: CaptionCue | undefined;
+  let active: CaptionRenderCue | undefined;
   for (const cue of captions) {
     if (!cue.text.trim()) continue;
     if (currentTime >= cue.start && currentTime < cue.end && (!active || cue.start > active.start)) active = cue;
@@ -1950,6 +2015,8 @@ interface CaptionLayoutWord {
   index: number;
   width: number;
   height: number;
+  start: number;
+  duration: number;
 }
 
 interface CaptionLayoutRow {
@@ -1959,6 +2026,7 @@ interface CaptionLayoutRow {
   scale: number;
   color?: string;
   headline: boolean;
+  align?: 'start' | 'end';
 }
 
 interface CaptionLayoutPage {
@@ -1986,12 +2054,19 @@ export function createCaptionLayout(
   const revealMode = resolveEffectiveReveal(config);
   const effect = resolveEffectiveEffect(config);
   const spotlightAuto = config.spotlightAuto ?? true;
-  const emphasis = new Map(getCaptionEmphasis(cue, spotlightAuto, words).map(({ index, role }) => [index, role]));
-  const headlineIndex = getCaptionHeadlineIndex(cue, words, config.style, effect, spotlightAuto);
   const headlineStack = config.style === 'st-headline-stack';
+  const explicit = headlineStack ? getExplicitCaptionEmphasis(cue, words) : undefined;
+  const picks = headlineStack ? explicit ?? [] : getCaptionEmphasis(cue, spotlightAuto, words);
+  const emphasis = new Map(picks.map(({ index, role }) => [index, role]));
+  const headlineIndex = getCaptionHeadlineIndex(cue, words, config.style, effect, spotlightAuto);
+  const timed = getTimedCaptionWords(cue, words);
+  const duration = Math.max(0.1, cue.end - cue.start);
+  const wordStart = (index: number) => index >= words.length ? cue.end : timed?.[index]?.start ?? cue.start + (index / words.length) * duration;
+  const wordPadding = headlineStack ? HEADLINE_WORD_PADDING : CAPTION_LAYOUT.wordPadding;
   const makeSlot = (word: string, index: number, isHeadlineWord: boolean): CaptionLayoutWord => {
+    const lineHeight = headlineStack ? isHeadlineWord ? 0.95 : 1.14 : 1.27;
     let width = 0;
-    let height = 1.27;
+    let height = lineHeight;
     for (const activeWordIndex of [index, index - 1, index + 1]) {
       const spec = getWordVisualSpec({
         ...config,
@@ -2008,17 +2083,18 @@ export function createCaptionLayout(
         isHeadlineWord,
       });
       const textWidth = measureText(spec.displayText, `${spec.fontStyle} ${spec.fontWeight} 100px ${spec.fontCss}`);
-      const baseWidth = textWidth + CAPTION_LAYOUT.wordPadding * 2;
+      const baseWidth = textWidth + wordPadding * 2;
       const scale = Math.max(1, spec.scale) * (effect === 'scaleUp' ? 1.14 : effect === 'neonPulse' ? 1.09 : 1);
       const rotation = Math.abs(spec.rotateDeg) + (effect === 'flipUp' ? 5 : 0);
-      const slide = headlineStack ? (isHeadlineWord ? 0.16 : 0) : 0.25;
+      const slide = headlineStack ? 0 : 0.25;
       const offset = Math.abs(spec.translateYEm) + (effect === 'maskSlide' ? slide : 0);
-      const rotationWidth = Math.sin(rotation * Math.PI / 180) * 1.27;
-      const spacing = getWordVerticalPadding(baseWidth, 1.27, scale, offset, rotation);
+      const rotationWidth = Math.sin(rotation * Math.PI / 180) * lineHeight;
+      const spacing = getWordVerticalPadding(baseWidth, lineHeight, scale, offset, rotation);
       width = Math.max(width, (baseWidth + rotationWidth) * scale);
-      height = Math.max(height, 1.27 + 2 * Math.max(spacing.above, spacing.below));
+      height = Math.max(height, lineHeight + 2 * Math.max(spacing.above, spacing.below));
     }
-    return { word, index, width, height };
+    const start = wordStart(index);
+    return { word, index, width, height, start, duration: Math.max(0.01, (timed?.[index]?.end ?? wordStart(index + 1)) - start) };
   };
   const slots = words.map((word, index) => makeSlot(word, index, index === headlineIndex));
 
@@ -2029,11 +2105,11 @@ export function createCaptionLayout(
   const gap = clampWordSpacing(config.wordSpacing);
   const backdrop = getCaptionContainerSpec(config.style, effect, config.accentColor).hasFullLineBackdrop;
   const availableWidth = safeWidthEm - (backdrop ? 2 * CAPTION_LAYOUT.backdropPaddingX : 0);
-  const makeRow = (rowWords: CaptionLayoutWord[], rowIndex: number, headline = false): CaptionLayoutRow => {
+  const makeRow = (rowWords: CaptionLayoutWord[], rowIndex: number, headline = false, align?: CaptionLayoutRow['align']): CaptionLayoutRow => {
     const width = rowWords.reduce((sum, word) => sum + word.width, 0) + gap * (rowWords.length - 1);
     const depth = getDepthRowAppearance(config, rowIndex);
-    const headlineScale = headline ? (config.headline ?? DEFAULT_HEADLINE_SETTINGS).size / 100 : 1;
-    const scale = headlineStack ? Math.min(headlineScale, availableWidth / Math.max(0.01, width)) : depth.scale;
+    const headlineScale = headline ? (config.headline ?? DEFAULT_HEADLINE_SETTINGS).size / 100 : align ? 0.64 : 0.78;
+    const scale = headlineStack ? Math.min(headlineScale, availableWidth * 0.86 / Math.max(0.01, width)) : depth.scale;
     return {
       words: rowWords,
       width: width * scale,
@@ -2041,26 +2117,37 @@ export function createCaptionLayout(
       scale,
       color: depth.color,
       headline,
+      align,
     };
   };
-  const timed = getTimedCaptionWords(cue, words);
-  const duration = Math.max(0.1, cue.end - cue.start);
-  const wordStart = (index: number) => index === 0 ? cue.start : index >= words.length ? cue.end
-    : timed?.[index]?.start ?? cue.start + (index / words.length) * duration;
 
   const pages: CaptionLayoutPage[] = [];
   for (let firstWordIndex = 0; firstWordIndex < slots.length;) {
     const remaining = slots.length - firstWordIndex;
-    const size = remaining === pageSize + 1 && pageSize > 2 ? pageSize - 1 : pageSize;
-    const pageWords = slots.slice(firstWordIndex, firstWordIndex + size);
+    let nextWordIndex = Math.min(slots.length, firstWordIndex + (remaining === pageSize + 1 && pageSize > 2 ? pageSize - 1 : pageSize));
+    if (headlineStack) {
+      nextWordIndex = firstWordIndex + 1;
+      const limit = Math.min(slots.length, firstWordIndex + HEADLINE_PHRASE_WORDS);
+      while (nextWordIndex < limit) {
+        const previous = slots[nextWordIndex - 1];
+        if (endsHeadlinePhrase(previous.word) || slots[nextWordIndex].start - previous.start - previous.duration > HEADLINE_PAUSE_SECONDS) break;
+        nextWordIndex++;
+      }
+    }
+    const pageWords = slots.slice(firstWordIndex, nextWordIndex);
     const fullRow = makeRow(pageWords, 0);
     let rows = [fullRow];
     if (headlineStack) {
-      const key = pageWords.find(({ index }) => emphasis.has(index));
+      const key = explicit ? pageWords.find(({ index }) => emphasis.has(index)) : spotlightAuto ? pickHeadlineWord(pageWords) : undefined;
       if (key) {
-        const title = makeRow([makeSlot(key.word, key.index, true)], 0, true);
-        // The subtitle preserves spoken order. A single-word phrase needs only its headline.
-        rows = pageWords.length === 1 ? [title] : [title, fullRow];
+        const index = key.index - firstWordIndex;
+        if (!emphasis.has(key.index)) emphasis.set(key.index, 'key');
+        const lead = pageWords.slice(0, index);
+        const tail = pageWords.slice(index + 1);
+        rows = [];
+        if (lead.length) rows.push(makeRow(lead, 0, false, 'start'));
+        rows.push(makeRow([makeSlot(key.word, key.index, true)], 0, true));
+        if (tail.length) rows.push(makeRow(tail, 0, false, 'end'));
       }
     } else if (!stack && !singleLineDepth && pageWords.length > 1) {
       if (isDepth && !Number(config.wordsPerPage)) {
@@ -2079,11 +2166,18 @@ export function createCaptionLayout(
         }
       }
     }
-    const nextWordIndex = firstWordIndex + pageWords.length;
-    pages.push({ firstWordIndex, start: wordStart(firstWordIndex), end: wordStart(nextWordIndex), rows });
+    pages.push({ firstWordIndex, start: firstWordIndex === 0 ? cue.start : wordStart(firstWordIndex), end: wordStart(nextWordIndex), rows });
     firstWordIndex = nextWordIndex;
   }
   return { pages, headlineIndex, emphasis };
+}
+
+function pickHeadlineWord(words: CaptionLayoutWord[]) {
+  const tokens = words.map(({ word }) => /^\d+(?:[.,]\d+)?[x×]$/iu.test(normalizeToken(word)) ? 'the' : word);
+  const hasMultiplier = tokens.some((token, index) => token !== words[index].word);
+  const picks = suggestCaptionEmphasis(tokens.join(' '), tokens);
+  const selected = picks.find(pick => words.length >= 4 || (hasMultiplier && words.length >= 3) || pick.role !== 'key');
+  return selected ? words[selected.index] : undefined;
 }
 
 export function getActiveCaptionPage(layout: CaptionLayout, activeWordIndex: number): CaptionLayoutPage | undefined {

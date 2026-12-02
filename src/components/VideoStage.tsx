@@ -29,14 +29,15 @@ import {
   toggleCueKeyWord,
   type AspectRatio,
   type CaptionCue,
+  type CaptionRenderCue,
   type StyleConfig,
 } from '../utils/captions';
 import { CaptionOverlay } from './CaptionOverlay';
 import { SubjectForeground } from './SubjectForeground';
 import type { NoiseCleanStrength } from '../utils/audioEngine';
 
-function VideoCaptionOverlay({ videoRef, videoUrl, captions, styleConfig, stylePreviewCue, currentTime, onSelectCueForEdit }: Pick<
-  VideoStageProps, 'videoRef' | 'videoUrl' | 'captions' | 'styleConfig' | 'stylePreviewCue' | 'currentTime' | 'onSelectCueForEdit'
+function VideoCaptionOverlay({ videoRef, videoUrl, renderCaptions, styleConfig, stylePreviewCue, currentTime, onSelectCueForEdit }: Pick<
+  VideoStageProps, 'videoRef' | 'videoUrl' | 'renderCaptions' | 'styleConfig' | 'stylePreviewCue' | 'currentTime' | 'onSelectCueForEdit'
 >) {
   const [frameTime, setFrameTime] = useState<number | null>(null);
 
@@ -77,7 +78,7 @@ function VideoCaptionOverlay({ videoRef, videoUrl, captions, styleConfig, styleP
   }, [videoRef, videoUrl]);
 
   const time = frameTime ?? currentTime;
-  const activeCue = findActiveCaption(captions, time);
+  const activeCue = findActiveCaption(renderCaptions, time);
   const previewCue = frameTime === null && !activeCue?.text.trim() ? stylePreviewCue : null;
   const cue = previewCue ?? activeCue;
   if (!cue) return null;
@@ -86,11 +87,12 @@ function VideoCaptionOverlay({ videoRef, videoUrl, captions, styleConfig, styleP
     <>
       <CaptionOverlay
         cue={cue}
-        previousCue={styleConfig.pageLayout === 'stack' ? findPreviousCaption(captions, cue) : null}
-        currentTime={previewCue ? getCaptionSpecimenTime(cue) : time}
+        previousCue={styleConfig.pageLayout === 'stack' ? findPreviousCaption(renderCaptions, cue) : null}
+        currentTime={previewCue ? getCaptionSpecimenTime(cue, styleConfig.style) : time}
         config={styleConfig}
+        backdropVideo={videoRef}
         subjectOutline
-        onEdit={cue === STYLE_PREVIEW_SAMPLE ? undefined : onSelectCueForEdit}
+        onEdit={cue === STYLE_PREVIEW_SAMPLE ? undefined : (index) => onSelectCueForEdit(cue.sourceByWord?.[index] ?? cue)}
       />
       {previewCue && <span className="pointer-events-none absolute right-2 top-2 z-[2] rounded bg-black/75 px-2 py-1 text-[11px] text-white">
         Style preview
@@ -110,8 +112,9 @@ interface VideoStageProps {
   trimEnd: number;
   aspect: AspectRatio;
   captions: CaptionCue[];
+  renderCaptions: CaptionRenderCue[];
   styleConfig: StyleConfig;
-  stylePreviewCue: CaptionCue | null;
+  stylePreviewCue: CaptionRenderCue | null;
   previewLabel?: string | null;
   improveAudio: boolean;
   noiseStrength: NoiseCleanStrength;
@@ -153,6 +156,7 @@ export function VideoStage({
   trimEnd,
   aspect,
   captions,
+  renderCaptions,
   styleConfig,
   stylePreviewCue,
   previewLabel = null,
@@ -602,7 +606,7 @@ export function VideoStage({
                 key={videoUrl}
                 videoRef={videoRef}
                 videoUrl={videoUrl}
-                captions={captions}
+                renderCaptions={renderCaptions}
                 currentTime={currentTime}
                 styleConfig={styleConfig}
                 stylePreviewCue={stylePreviewCue}

@@ -112,7 +112,7 @@ const EFFECT_DESCRIPTIONS: Record<EntranceEffect, string> = {
 
 function CaptionMotionPreview({ cue, config, playing }: { cue: CaptionCue; config: StyleConfig; playing: boolean }) {
   const duration = Math.max(0.2, cue.end - cue.start);
-  const [elapsed, setElapsed] = useState(() => playing ? 0.025 : getCaptionSpecimenTime(cue) - cue.start);
+  const [elapsed, setElapsed] = useState(() => playing ? 0.025 : getCaptionSpecimenTime(cue, config.style) - cue.start);
 
   useEffect(() => {
     if (!playing) return;
@@ -195,7 +195,7 @@ function HeadlineControls({ config, onChange }: { config: StyleConfig; onChange:
       <div className="caption-headline-entrance" role="group" aria-labelledby="headline-entrance-label">
         <span id="headline-entrance-label">Entrance</span>
         <div>
-          {([{ id: 'maskSlide', label: 'Rise' }, { id: 'fadeIn', label: 'Fade' }, { id: 'none', label: 'Still' }] as const).map(({ id, label }) => (
+          {([{ id: 'maskSlide', label: 'Soft reveal' }, { id: 'fadeIn', label: 'Fade' }, { id: 'none', label: 'Still' }] as const).map(({ id, label }) => (
             <button key={id} className="caption-look-choice" type="button" aria-pressed={effect === id}
               onClick={() => onChange({ ...config, effect: id })}>{label}</button>
           ))}
@@ -252,7 +252,7 @@ export function StylePanel({
   const previewCue = hasOwnCaption && sampleCue ? sampleCue
     : LOOK_SPECIMENS.find(({ look }) => look.id === selectedLook?.id)?.cue ?? STYLE_PREVIEW_SAMPLE;
   const visibleLooks = LOOK_SPECIMENS.filter(({ look }) => filter === 'featured' ? look.featured : look.intent === filter);
-  const previewOpen = showPreview || (Boolean(previewConfig) && !videoInView);
+  const previewOpen = showPreview || (Boolean(previewConfig) && (!videoInView || headlineStyle));
 
   const replay = () => {
     setShowPreview(true);
@@ -394,7 +394,7 @@ export function StylePanel({
               }}
             >
               <span className="caption-look-specimen" aria-hidden="true">
-                <CaptionOverlay cue={cue} currentTime={look.intent === 'context' ? getCaptionSpecimenTime(cue) : 1.04} config={config} />
+                <CaptionOverlay cue={cue} currentTime={look.intent === 'context' ? getCaptionSpecimenTime(cue, config.style) : 1.04} config={config} />
                 <span className="caption-look-indicator">
                   {isApplied ? <Check size={12} /> : <Play size={10} />}
                 </span>

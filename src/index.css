@@ -184,6 +184,12 @@
   cursor: pointer;
 }
 
+.st-headline-stack .w {
+  padding-block: .04em;
+  line-height: 1.06;
+  mask-repeat: no-repeat;
+}
+
 @theme inline {
   --font-heading: 'Manrope', system-ui, -apple-system, sans-serif;
   --font-display: 'Manrope', system-ui, -apple-system, sans-serif;

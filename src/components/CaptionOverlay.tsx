@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import {
   CAPTION_LAYOUT,
   clampWordSpacing,
@@ -17,20 +17,22 @@ import {
   type CaptionCue,
   type StyleConfig,
 } from '../utils/captions';
-import { CAPTION_DEPTH_OUTLINE, captionShadowCss, getCaptionWordPaint } from '../utils/captionPaint';
+import { CAPTION_DEPTH_OUTLINE, captionShadowCss, captionWipeCss, getCaptionWordPaint } from '../utils/captionPaint';
 import { usesContextEmphasis } from '../utils/contextLooks';
+import { createHeadlineBackdropSampler, HEADLINE_WORD_PADDING } from '../utils/headlineStack';
 
 interface CaptionOverlayProps {
   cue: CaptionCue;
   previousCue?: CaptionCue | null;
   currentTime: number;
   config: StyleConfig;
-  onEdit?: (cue: CaptionCue) => void;
+  onEdit?: (wordIndex: number) => void;
+  backdropVideo?: RefObject<HTMLVideoElement | null>;
   subjectOutline?: boolean;
   ariaHidden?: boolean;
 }
 
-export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, subjectOutline, ariaHidden }: CaptionOverlayProps) {
+export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, backdropVideo, subjectOutline, ariaHidden }: CaptionOverlayProps) {
   const overlayRef = useRef<HTMLSpanElement>(null);
   const [metrics, setMetrics] = useState({ width: 0, height: 0, fontSize: 1, fontRevision: 0 });
   const block = getCaptionBlockMotion(config.style, cue, currentTime, config.spotlightAuto ?? true);
@@ -79,20 +81,30 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
   const clock = getCaptionWordClock(cue, currentTime);
   const page = layout && getActiveCaptionPage(layout.current, clock.index);
   const placement = getCaptionPlacement(config);
+  const headlineStack = config.style === 'st-headline-stack';
+  const [backdropLight, setBackdropLight] = useState(0);
+  const sampler = useMemo(() => headlineStack && backdropVideo ? createHeadlineBackdropSampler() : null, [headlineStack, backdropVideo]);
+  const frameSample = Math.floor(currentTime * 8);
+  useLayoutEffect(() => {
+    const video = backdropVideo?.current;
+    if (video && sampler) setBackdropLight(sampler(video, metrics.width, metrics.height, placement.anchor, placement.origin));
+  }, [backdropVideo, sampler, frameSample, metrics.width, metrics.height, placement.anchor, placement.origin, cue]);
+
   const top = `${placement.anchor * 100}%`;
   const effect = resolveEffectiveEffect(config);
   const revealMode = resolveEffectiveReveal(config);
   const contextual = usesContextEmphasis(config.style, revealMode);
   const container = getCaptionContainerSpec(config.style, effect, config.accentColor);
-  const previousText = layout && page && revealMode !== 'pop' && config.pageLayout === 'stack' && config.style !== 'st-headline-stack'
+  const previousText = layout && page && revealMode !== 'pop' && config.pageLayout === 'stack' && !headlineStack
     ? getPreviousCaptionPage(layout.current, page, layout.previous)
     : '';
   const boxWidth = page
     ? Math.max(...page.rows.map(row => row.width)) + (container.backdropColor ? 2 * CAPTION_LAYOUT.backdropPaddingX : 0)
     : 0;
+  const lineGap = headlineStack ? 0 : CAPTION_LAYOUT.lineGap;
   const boxHeight = page
     ? page.rows.reduce((height, row) => height + row.height, 0)
-      + CAPTION_LAYOUT.lineGap * (page.rows.length - 1)
+      + lineGap * (page.rows.length - 1)
       + (container.backdropColor ? 2 * CAPTION_LAYOUT.backdropPaddingY : 0)
       + (previousText ? CAPTION_LAYOUT.previousHeight : 0)
     : 0;
@@ -126,7 +138,8 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
         <span
           className={`cap-rows ${container.hasFullLineBackdrop ? 'cap-line-backdrop' : ''}`}
           style={{
-            gap: `${CAPTION_LAYOUT.lineGap}em`,
+            gap: `${lineGap}em`,
+            width: headlineStack ? `${boxWidth}em` : undefined,
             backgroundColor: outlineOnly ? undefined : container.backdropColor ?? undefined,
             borderRadius: container.hasFullLineBackdrop ? `${container.backdropRadiusEm}em` : undefined,
           }}
@@ -136,10 +149,13 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
               <span
                 key={`${row.words[0].index}_${Boolean(row.headline)}`}
                 className="cap-row"
-                data-caption-row={row.headline ? 'headline' : undefined}
-                style={{ fontSize: `${row.scale}em`, height: `${row.height / row.scale}em`, gap: `${clampWordSpacing(config.wordSpacing)}em` }}
+                data-caption-row={headlineStack ? row.headline ? 'headline' : row.align ?? 'plain' : undefined}
+                style={{
+                  fontSize: `${row.scale}em`, height: `${row.height / row.scale}em`, gap: `${clampWordSpacing(config.wordSpacing)}em`,
+                  alignSelf: row.align === 'start' ? 'flex-start' : row.align === 'end' ? 'flex-end' : undefined,
+                }}
               >
-                {row.words.map(({ word, index, width }) => {
+                {row.words.map(({ word, index, width, start, duration }) => {
                   const spec = getWordVisualSpec({
                     ...config,
                     word,
@@ -150,7 +166,9 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                     cueElapsedSec: Math.max(0, currentTime - page.start),
                     cueDurationSec: Math.max(0.2, page.end - page.start),
                     wordElapsedSec: clock.elapsed,
-                    wordDurationSec: clock.duration,
+                    wordDurationSec: headlineStack ? duration : clock.duration,
+                    wordStartSec: headlineStack ? start : undefined,
+                    backdropLight,
                     isSpotlightKey: layout.current.emphasis.has(index),
                     emphasisRole: layout.current.emphasis.get(index),
                     isHeadlineWord: row.headline || index === layout.current.headlineIndex,
@@ -161,6 +179,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                   const { stroke, shadows } = outlineOnly ? CAPTION_DEPTH_OUTLINE : getCaptionWordPaint(spec, color);
                   const hollow = color === 'transparent';
                   const shadowList = [...shadows].reverse().map(captionShadowCss);
+                  const maskImage = spec.wipe === undefined ? undefined : captionWipeCss(spec.wipe);
 
                   return (
                     <span key={`${cue.id}_${index}`} className="cap-word-slot" style={{ width: `${width}em` }}>
@@ -168,7 +187,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                         <Word
                           {...(edit && {
                             type: 'button' as const,
-                            onClick: () => edit(cue),
+                            onClick: () => edit(index),
                             title: 'Edit this caption',
                             'aria-label': `Edit caption, ${word}`,
                           })}
@@ -178,6 +197,9 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                             fontStyle: spec.fontStyle,
                             color,
                             opacity: spec.opacity,
+                            maskImage,
+                            WebkitMaskImage: maskImage,
+                            paddingInline: headlineStack ? `${HEADLINE_WORD_PADDING}em` : undefined,
                             backgroundColor: outlineOnly ? 'transparent' : spec.backgroundColor ?? 'transparent',
                             transform: `translateY(${spec.translateYEm}em) rotate(${spec.rotateDeg}deg) scale(${spec.scale})`,
                             textShadow: !hollow && shadowList.length ? shadowList.join(', ') : 'none',
