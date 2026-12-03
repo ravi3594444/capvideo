@@ -1,9 +1,10 @@
 import { Button } from '@astryxdesign/core/Button';
-import { ArrowDownRight, ArrowRight, FileVideo, FolderOpen, Pause, Play, Plus } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDownRight, ArrowRight, ChevronDown, ChevronLeft, ChevronRight, FileVideo, FolderOpen, Pause, Play, Plus } from 'lucide-react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { findActiveCaption, findPreviousCaption, getCaptionLookPreviewTime, type StyleConfig } from '../utils/captions';
+import { findActiveCaption, findPreviousCaption, getCaptionLookPreviewTime, type CaptionCue, type StyleConfig } from '../utils/captions';
 import type { StudioDraft } from '../utils/draftStorage';
+import { DEMO_CLIPS, type DemoClip } from '../utils/sampleClip';
 import { CaptionOverlay } from './CaptionOverlay';
 import { SubjectForeground } from './SubjectForeground';
 import { galleryPreviewCues, galleryTemplates, type GalleryTemplate } from './galleryTemplates';
@@ -17,13 +18,16 @@ const categories = [
   { id: 'preset', label: 'Presets' },
 ] as const;
 
-// Portrait clip by ANTONI SHKRABA production, used under the Pexels License.
-// https://www.pexels.com/video/woman-looking-at-camera-and-speaking-8135208/
-const previewVideoUrl = '/assets/gallery/podcast.mp4';
-
 const reduceMotionQuery = '(prefers-reduced-motion: reduce)';
 const compactGalleryQuery = '(max-width: 759px)';
-const stillPreviewTime = 1.48;
+const styleSampleDuration = 2.3;
+const earlierSample: CaptionCue = { id: 'gallery-sample-lead', start: -1.2, end: -0.09, text: 'Start with an idea.' };
+
+function makeStyleSample(template: GalleryTemplate): CaptionCue {
+  const opening = galleryPreviewCues[0];
+  if (!template.sampleText) return opening;
+  return { id: template.id, start: opening.start, end: styleSampleDuration, text: template.sampleText };
+}
 
 function useMediaMatch(query: string) {
   const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
@@ -36,30 +40,34 @@ function useMediaMatch(query: string) {
   return matches;
 }
 
-function GalleryTemplateCard({ template, selected, reducedMotion, onSelect }: {
+const GalleryTemplateCard = memo(function GalleryTemplateCard({ template, selected, reducedMotion, onSelect }: {
   template: GalleryTemplate;
   selected: boolean;
   reducedMotion: boolean;
-  onSelect: () => void;
+  onSelect: (template: GalleryTemplate) => void;
 }) {
   const [auditioning, setAuditioning] = useState(false);
   const [time, setTime] = useState(0);
-  const presetCue = useMemo(() => template.sampleText
-    ? { id: template.id, start: 0, end: 2.4, text: template.sampleText }
-    : null, [template.id, template.sampleText]);
+  const sample = useMemo(() => makeStyleSample(template), [template]);
+  const cardStyle = useMemo<StyleConfig>(() => ({ ...template.style, position: 'pos-centre' }), [template]);
+  const previewTime = useMemo(() => getCaptionLookPreviewTime(sample, cardStyle), [sample, cardStyle]);
 
   useEffect(() => {
     if (reducedMotion || !auditioning) return;
     const start = performance.now();
-    const duration = presetCue?.end ?? 7;
-    const timer = window.setInterval(() => setTime(((performance.now() - start) / 1000) % duration), 60);
-    return () => window.clearInterval(timer);
-  }, [auditioning, presetCue, reducedMotion]);
+    let frame: number;
+    let last = -Infinity;
+    const tick = (now: number) => {
+      if (now - last >= 1000 / 30) {
+        setTime(sample.start + ((now - start) / 1000) % (sample.end - sample.start));
+        last = now;
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [auditioning, sample, reducedMotion]);
 
-  const cue = presetCue ?? (!reducedMotion && auditioning
-    ? findActiveCaption(galleryPreviewCues, time) ?? galleryPreviewCues[0]
-    : galleryPreviewCues[0]);
-  const previewTime = getCaptionLookPreviewTime(cue, template.style);
   return (
     <button
       type="button"
@@ -70,11 +78,11 @@ function GalleryTemplateCard({ template, selected, reducedMotion, onSelect }: {
       onPointerLeave={() => setAuditioning(false)}
       onFocus={event => event.currentTarget.matches(':focus-visible') && setAuditioning(true)}
       onBlur={() => setAuditioning(false)}
-      onClick={onSelect}
+      onClick={() => onSelect(template)}
     >
       <span className="gallery-template-art" aria-hidden="true">
-        <CaptionOverlay cue={cue} previousCue={template.style.pageLayout === 'stack' ? galleryPreviewCues[1] : undefined}
-          currentTime={!reducedMotion && auditioning ? time : previewTime} config={{ ...template.style, position: 'pos-centre' }} />
+        <CaptionOverlay cue={sample} previousCue={cardStyle.pageLayout === 'stack' ? earlierSample : undefined}
+          currentTime={!reducedMotion && auditioning ? time : previewTime} config={cardStyle} />
       </span>
       <span className="gallery-template-info">
         <strong>{template.title}</strong>
@@ -82,42 +90,56 @@ function GalleryTemplateCard({ template, selected, reducedMotion, onSelect }: {
       </span>
     </button>
   );
+});
+
+function GalleryClipPicker({ clip, onChange }: { clip: DemoClip; onChange: (clip: DemoClip) => void }) {
+  return (
+    <label className="mb-3 flex items-center justify-between gap-2 px-0.5 text-xs text-neutral-400">
+      Preview clip
+      <span className="relative min-w-0 max-w-48 flex-1">
+        <select
+          value={clip.id}
+          className="w-full appearance-none rounded-md border border-neutral-700 bg-neutral-900 py-2 pr-7 pl-2.5 text-sm text-white"
+          onChange={event => {
+            const selected = DEMO_CLIPS[event.currentTarget.selectedIndex];
+            if (selected) onChange(selected);
+          }}
+        >
+          {DEMO_CLIPS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+        </select>
+        <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2" />
+      </span>
+    </label>
+  );
 }
 
-function GalleryVideoPreview({ template, reducedMotion, onUse }: {
+function GalleryVideoPreview({ template, clip, reducedMotion, onUse }: {
   template: GalleryTemplate;
+  clip: DemoClip;
   reducedMotion: boolean;
   onUse: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [sampleMode, setSampleMode] = useState(false);
   const [playOverride, setPlayOverride] = useState<boolean | null>(null);
   const [pageVisible, setPageVisible] = useState(() => !document.hidden);
   const [inView, setInView] = useState(true);
-  const [time, setTime] = useState(stillPreviewTime);
+  const [time, setTime] = useState(() => reducedMotion ? clip.stillTime : 0);
+  const pendingSeek = useRef(time);
+  const comparisonTime = useRef(time);
   const [blocked, setBlocked] = useState(false);
   const behindSubject = template.style.style === 'st-behind-subject';
-  const previewCues = useMemo(() => {
-    if (!template.sampleText) return galleryPreviewCues;
-    const [first, ...rest] = galleryPreviewCues;
-    return [{ ...first, text: template.sampleText, keyWords: undefined }, ...rest];
-  }, [template.sampleText]);
-  const showStill = reducedMotion && playOverride === null;
-  const sampleTime = getCaptionLookPreviewTime(previewCues[0], template.style);
+  const showSubjectMask = behindSubject && clip.subject;
+  const sample = useMemo(() => makeStyleSample(template), [template]);
+  const duration = sampleMode ? sample.end : clip.duration;
+  const wantsPlayback = playOverride ?? !reducedMotion;
 
-  useEffect(() => {
+  const seekPreview = (nextTime: number) => {
+    pendingSeek.current = nextTime;
+    setTime(nextTime);
     const video = videoRef.current;
-    if (!video || !behindSubject || !showStill) return;
-
-    const prepareStillFrame = () => {
-      if (Number.isFinite(video.duration)) {
-        const nextTime = Math.min(sampleTime, video.duration);
-        if (Math.abs(video.currentTime - nextTime) > 0.01) video.currentTime = nextTime;
-      }
-    };
-    if (video.readyState >= 1) prepareStillFrame();
-    else video.addEventListener('loadedmetadata', prepareStillFrame, { once: true });
-    return () => video.removeEventListener('loadedmetadata', prepareStillFrame);
-  }, [behindSubject, showStill, sampleTime]);
+    if (video && video.readyState >= 1) video.currentTime = nextTime;
+  };
 
   useEffect(() => {
     const update = () => setPageVisible(!document.hidden);
@@ -133,7 +155,6 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
     return () => observer.disconnect();
   }, []);
 
-  const wantsPlayback = playOverride ?? !reducedMotion;
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -143,29 +164,44 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
     }
 
     let cancelled = false;
-    void video.play().catch(() => {
+    let pendingFrame: number | undefined;
+    const hasVideoFrameClock = typeof video.requestVideoFrameCallback === 'function';
+    const requestFrame = () => {
+      if (hasVideoFrameClock) {
+        pendingFrame = video.requestVideoFrameCallback((_now, frame) => updateTime(frame.mediaTime));
+      } else {
+        pendingFrame = window.requestAnimationFrame(() => updateTime(video.currentTime));
+      }
+    };
+
+    function updateTime(mediaTime: number) {
+      if (cancelled) return;
+      if (!video) return;
+      if (!video.paused && !video.seeking) {
+        if (sampleMode && mediaTime >= duration) video.currentTime = 0;
+        else setTime(mediaTime);
+      }
+      requestFrame();
+    }
+
+    void video.play().then(() => {
+      if (!cancelled) requestFrame();
+    }, () => {
       if (!cancelled) setBlocked(true);
     });
-    let lastTick = 0;
-    let frame: number;
-    const sample = (now: number) => {
-      if (now - lastTick >= 52 && !video.paused) {
-        lastTick = now;
-        setTime(video.currentTime);
-      }
-      frame = window.requestAnimationFrame(sample);
-    };
-    frame = window.requestAnimationFrame(sample);
+
     return () => {
       cancelled = true;
-      window.cancelAnimationFrame(frame);
+      if (pendingFrame === undefined) return;
+      if (hasVideoFrameClock) video.cancelVideoFrameCallback(pendingFrame);
+      else window.cancelAnimationFrame(pendingFrame);
     };
-  }, [wantsPlayback, pageVisible, inView, blocked]);
+  }, [wantsPlayback, pageVisible, inView, blocked, duration, sampleMode]);
 
-  const previewTime = showStill ? sampleTime : time;
-  const cue = findActiveCaption(previewCues, previewTime);
+  const previewTime = Math.min(time, duration - 0.001);
+  const cue = sampleMode ? sample : findActiveCaption(clip.captions, previewTime);
   const previousCue = template.style.pageLayout === 'stack'
-    ? findPreviousCaption(previewCues, cue) ?? (cue === previewCues[0] ? galleryPreviewCues[1] : null)
+    ? sampleMode ? earlierSample : findPreviousCaption(clip.captions, cue)
     : null;
   const showPause = wantsPlayback && !blocked;
 
@@ -177,16 +213,19 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
           muted
           playsInline
           loop
-          preload={behindSubject ? 'auto' : reducedMotion ? 'none' : 'metadata'}
-          poster={behindSubject ? undefined : '/assets/gallery/podcast.webp'}
-          aria-label="Silent portrait clip with sample captions"
+          preload="auto"
+          poster={reducedMotion ? undefined : clip.poster}
+          aria-label={`${clip.label} with sample captions`}
+          onLoadedMetadata={event => {
+            if (pendingSeek.current > 0) event.currentTarget.currentTime = Math.min(pendingSeek.current, event.currentTarget.duration);
+          }}
+          onSeeked={event => setTime(event.currentTarget.currentTime)}
         >
-          <source src={previewVideoUrl} type="video/mp4" />
+          <source src={clip.source} type="video/mp4" />
         </video>
-        <div className="gallery-video-gradient" aria-hidden="true" />
-        {cue && <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={previewTime} config={template.style} backdropVideo={videoRef} subjectOutline ariaHidden />}
-        {behindSubject && (
-          <SubjectForeground videoRef={videoRef} source={previewVideoUrl} />
+        {cue && <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={previewTime} config={template.style} backdropVideo={videoRef} subjectOutline={showSubjectMask} ariaHidden />}
+        {showSubjectMask && (
+          <SubjectForeground videoRef={videoRef} source={clip.source} />
         )}
         <button
           type="button"
@@ -201,8 +240,46 @@ function GalleryVideoPreview({ template, reducedMotion, onUse }: {
           {showPause ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
         </button>
       </div>
+      <div className="mt-2 flex items-center gap-2">
+        <input
+          type="range"
+          min={0}
+          max={duration - 0.01}
+          step={0.01}
+          value={Math.min(previewTime, duration - 0.01)}
+          aria-label="Preview position"
+          aria-valuetext={`${previewTime.toFixed(1)} seconds`}
+          className="min-w-0 flex-1 cursor-pointer accent-white"
+          onChange={event => {
+            setPlayOverride(false);
+            videoRef.current?.pause();
+            seekPreview(event.currentTarget.valueAsNumber);
+          }}
+        />
+        <span aria-hidden="true" className="shrink-0 text-[11px] text-neutral-400 tabular-nums">
+          {previewTime.toFixed(1)} / {duration.toFixed(1)} s
+        </span>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-1 rounded-lg bg-neutral-950 p-1" role="group" aria-label="Video preview content">
+        {([['Same clip', false], ['Style example', true]] as const).map(([label, isSample]) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={sampleMode === isSample}
+            className="min-h-9 rounded-md px-2 text-xs text-neutral-400 hover:text-white aria-pressed:bg-neutral-800 aria-pressed:text-white"
+            onClick={() => {
+              if (sampleMode === isSample) return;
+              if (isSample) comparisonTime.current = previewTime;
+              setSampleMode(isSample);
+              seekPreview(isSample ? getCaptionLookPreviewTime(sample, template.style) : comparisonTime.current);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <div className="gallery-preview-details">
-        <p>{template.description}</p>
+        <p>{behindSubject && !clip.subject ? 'Previewing the title over a close-up.' : template.description}</p>
         <Button
           label="Use this style"
           icon={<ArrowRight size={17} aria-hidden="true" />}
@@ -227,11 +304,26 @@ export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, o
   const drafts = currentDraft ? [currentDraft, ...recentDrafts] : recentDrafts;
   const [category, setCategory] = useState<(typeof categories)[number]['id']>('all');
   const [selected, setSelected] = useState(galleryTemplates[0]);
+  const [clip, setClip] = useState(DEMO_CLIPS[0]);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
   const reducedMotion = useMediaMatch(reduceMotionQuery);
   const compact = useMediaMatch(compactGalleryQuery);
   const templates = category === 'all' ? galleryTemplates : galleryTemplates.filter(template => template.category === category);
+  const stepTemplate = (direction: -1 | 1) => {
+    const index = templates.indexOf(selected);
+    setSelected(templates[(index + direction + templates.length) % templates.length]);
+  };
   const applySelected = () => onTemplate(selected.title, selected.style);
+  const selectTemplate = useCallback((template: GalleryTemplate) => {
+    setSelected(template);
+    if (compact) setShowMobilePreview(true);
+  }, [compact]);
+  const preview = (
+    <div className="min-w-0">
+      <GalleryClipPicker clip={clip} onChange={setClip} />
+      <GalleryVideoPreview key={clip.id} template={selected} clip={clip} reducedMotion={reducedMotion} onUse={applySelected} />
+    </div>
+  );
 
   return (
     <div className="studio-gallery">
@@ -286,10 +378,7 @@ export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, o
                 template={template}
                 selected={selected.id === template.id}
                 reducedMotion={reducedMotion}
-                onSelect={() => {
-                  setSelected(template);
-                  if (compact) setShowMobilePreview(true);
-                }}
+                onSelect={selectTemplate}
               />
             ))}
           </div>
@@ -299,9 +388,8 @@ export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, o
           <aside className="gallery-preview-panel" aria-label="Video preview">
             <div className="gallery-preview-heading">
               <h2 aria-live="polite">{selected.title}</h2>
-              <span>VIDEO PREVIEW</span>
             </div>
-            <GalleryVideoPreview template={selected} reducedMotion={reducedMotion} onUse={applySelected} />
+            {preview}
           </aside>
         )}
       </div>
@@ -309,10 +397,22 @@ export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, o
       {compact && (
         <Dialog open={showMobilePreview} onOpenChange={setShowMobilePreview}>
           <DialogContent className="gallery-mobile-dialog">
-            <DialogTitle className="gallery-dialog-title">{selected.title}</DialogTitle>
+            <div className="flex min-w-0 items-center justify-between gap-2 pr-7">
+              <DialogTitle className="gallery-dialog-title truncate">{selected.title}</DialogTitle>
+              <div className="flex shrink-0 gap-1" role="group" aria-label="Change preview style">
+                <button type="button" className="grid size-8 place-items-center rounded-md bg-neutral-900 hover:bg-neutral-800"
+                  aria-label="Previous style" onClick={() => stepTemplate(-1)}>
+                  <ChevronLeft size={16} aria-hidden="true" />
+                </button>
+                <button type="button" className="grid size-8 place-items-center rounded-md bg-neutral-900 hover:bg-neutral-800"
+                  aria-label="Next style" onClick={() => stepTemplate(1)}>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
             <DialogDescription className="sr-only">Video preview of {selected.title}</DialogDescription>
             {showMobilePreview && (
-              <GalleryVideoPreview template={selected} reducedMotion={reducedMotion} onUse={applySelected} />
+              preview
             )}
           </DialogContent>
         </Dialog>

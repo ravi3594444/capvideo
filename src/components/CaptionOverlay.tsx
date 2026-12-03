@@ -18,7 +18,7 @@ import {
   type CaptionCue,
   type StyleConfig,
 } from '../utils/captions';
-import { CAPTION_DEPTH_OUTLINE, captionShadowCss, captionWipeCss, getCaptionWordPaint } from '../utils/captionPaint';
+import { CAPTION_DEPTH_OUTLINE, CAPTION_DIFFERENCE_OUTLINE, captionInkFillCss, captionShadowCss, captionWipeCss, getCaptionWordPaint } from '../utils/captionPaint';
 import { usesContextEmphasis } from '../utils/contextLooks';
 import { createHeadlineBackdropSampler, HEADLINE_WORD_PADDING } from '../utils/headlineStack';
 
@@ -129,14 +129,15 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
     mixBlendMode: config.blendMode === 'difference' ? 'difference' : undefined,
   } as CSSProperties;
 
-  const renderCaption = (outlineOnly = false) => {
+  const renderCaption = (outline?: typeof CAPTION_DEPTH_OUTLINE) => {
     if (!layout || !page) return null;
+    const outlineOnly = Boolean(outline);
     const edit = outlineOnly ? undefined : onEdit;
     const Word = edit ? 'button' : 'span';
     const wordGap = clampWordSpacing(config.wordSpacing);
     return (
       <span className="cap-content">
-        {previousText && <span className="cap-previous" style={{ maxWidth: fit.previousWidth }}>{previousText}</span>}
+        {previousText && <span className="cap-previous" style={{ maxWidth: fit.previousWidth, visibility: outlineOnly ? 'hidden' : undefined }}>{previousText}</span>}
         <span
           className={`cap-rows ${container.hasFullLineBackdrop ? 'cap-line-backdrop' : ''}`}
           style={{
@@ -180,10 +181,11 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                     currentTimeSec: currentTime,
                   });
                   const color = outlineOnly ? 'transparent' : row.color ?? spec.color;
-                  const { stroke, shadows } = outlineOnly ? CAPTION_DEPTH_OUTLINE : getCaptionWordPaint(spec, color);
+                  const { stroke, shadows } = outline ?? getCaptionWordPaint(spec, color);
                   const hollow = color === 'transparent';
                   const shadowList = [...shadows].reverse().map(captionShadowCss);
                   const maskImage = spec.wipe === undefined ? undefined : captionWipeCss(spec.wipe);
+                  const inkFill = outlineOnly ? undefined : spec.inkFill;
 
                   return (
                     <span key={`${cue.id}_${index}`} className="cap-word-slot" style={{ width: `${width}em` }}>
@@ -195,6 +197,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                             title: 'Edit this caption',
                             'aria-label': `Edit caption, ${word}`,
                           })}
+                          data-ink-text={inkFill ? spec.displayText : undefined}
                           style={{
                             fontFamily: spec.fontCss,
                             fontWeight: spec.fontWeight,
@@ -205,13 +208,14 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                             WebkitMaskImage: maskImage,
                             paddingInline: headlineStack ? `${HEADLINE_WORD_PADDING}em` : undefined,
                             backgroundColor: outlineOnly ? 'transparent' : spec.backgroundColor ?? 'transparent',
+                            '--caption-ink-fill': inkFill ? captionInkFillCss(color, inkFill) : undefined,
                             transform: `translateY(${spec.translateYEm}em) rotate(${spec.rotateDeg}deg) scale(${spec.scale})`,
-                            textShadow: !hollow && shadowList.length ? shadowList.join(', ') : 'none',
-                            filter: hollow && shadowList.length ? shadowList.map(shadow => `drop-shadow(${shadow})`).join(' ') : undefined,
+                            textShadow: !hollow && !inkFill && shadowList.length ? shadowList.join(', ') : 'none',
+                            filter: (hollow || inkFill) && shadowList.length ? shadowList.map(shadow => `drop-shadow(${shadow})`).join(' ') : undefined,
                             borderRadius: spec.borderRadiusEm == null ? undefined : `${spec.borderRadiusEm}em`,
                             WebkitTextStroke: stroke ? `${stroke.widthEm}em ${stroke.color}` : undefined,
                             paintOrder: stroke ? 'stroke fill' : undefined,
-                          }}
+                          } as CSSProperties}
                           className={`w border-0 ${index === clock.index ? 'on' : ''}`}
                           data-emphasis={!outlineOnly && contextual && spec.isSpotlightKey ? layout.current.emphasis.get(index) : undefined}
                         >
@@ -242,7 +246,12 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
       </span>
       {subjectOutline && config.style === 'st-behind-subject' && (
         <span className={`${overlayClass} cap-depth-outline`} aria-hidden="true" style={{ ...overlayStyle, mixBlendMode: undefined }}>
-          {renderCaption(true)}
+          {renderCaption(CAPTION_DEPTH_OUTLINE)}
+        </span>
+      )}
+      {config.blendMode === 'difference' && (
+        <span className={`${overlayClass} cap-difference-outline`} aria-hidden="true" style={{ ...overlayStyle, mixBlendMode: undefined }}>
+          {renderCaption(CAPTION_DIFFERENCE_OUTLINE)}
         </span>
       )}
     </>

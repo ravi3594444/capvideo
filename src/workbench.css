@@ -179,10 +179,7 @@
   border-radius: 10px;
   background: #121212;
 }
-.gallery-preview-frame video,
-.gallery-video-gradient { position: absolute; inset: 0; width: 100%; height: 100%; }
-.gallery-preview-frame video { object-fit: cover; }
-.gallery-video-gradient { background: linear-gradient(transparent 47%, #000b); pointer-events: none; }
+.gallery-preview-frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .gallery-preview-play {
   position: absolute;
   right: 9px;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Bookmark, BookmarkPlus, Check, ChevronDown, Pause, Play, RotateCcw, SlidersHorizontal, Sparkles, Trash2, Waves, X } from 'lucide-react';
+import { ArrowUpRight, Bookmark, BookmarkPlus, Check, ChevronDown, Columns2, Pause, Play, RotateCcw, SlidersHorizontal, Sparkles, Trash2, Waves, X } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -47,6 +47,7 @@ interface StylePanelProps {
   styleConfig: StyleConfig;
   previewConfig: StyleConfig | null;
   previewLabel: string | null;
+  showAppliedPreview: boolean;
   sampleCue: CaptionCue | null;
   videoInView: boolean;
   presets: CloudStylePreset[];
@@ -58,6 +59,8 @@ interface StylePanelProps {
   onAnalyzeEmphasis: () => void;
   onChange: (next: StyleConfig) => void;
   onPreviewChange: (next: StyleConfig | null, label?: string) => void;
+  onComparePreview: () => void;
+  onReplayOnVideo?: () => void;
   onViewOnVideo?: () => void;
   onSavePreset: (name: string) => Promise<void>;
   onDeletePreset: (presetId: string) => Promise<void>;
@@ -111,22 +114,31 @@ const EFFECT_DESCRIPTIONS: Record<EntranceEffect, string> = {
 };
 
 function CaptionMotionPreview({ cue, previousCue, config, playing }: { cue: CaptionCue; previousCue?: CaptionCue; config: StyleConfig; playing: boolean }) {
-  const duration = Math.max(0.2, cue.end - cue.start);
-  const [elapsed, setElapsed] = useState(() => playing ? 0.025 : getCaptionLookPreviewTime(cue, config) - cue.start);
+  const duration = Math.max(0.001, cue.end - cue.start);
+  const [elapsed, setElapsed] = useState(() => playing ? Math.min(0.02, duration / 2) : getCaptionLookPreviewTime(cue, config) - cue.start);
 
   useEffect(() => {
     if (!playing) return;
-    let previousTick = performance.now();
-    const timer = window.setInterval(() => {
-      const now = performance.now();
-      const step = (now - previousTick) / 1000;
-      previousTick = now;
-      setElapsed((previous) => (previous + step) % duration);
-    }, 40);
-    return () => window.clearInterval(timer);
+    let lastTick = performance.now();
+    let frame: number;
+    const animate = (now: number) => {
+      if (now - lastTick >= 28) {
+        const step = (now - lastTick) / 1000;
+        lastTick = now;
+        setElapsed((previous) => (previous + step) % duration);
+      }
+      frame = requestAnimationFrame(animate);
+    };
+    frame = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(frame);
   }, [duration, playing]);
 
-  return <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={cue.start + Math.min(elapsed, duration)} config={config} />;
+  return (
+    <>
+      <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={cue.start + Math.min(elapsed, duration)} config={config} />
+      <div className="caption-look-progress" aria-hidden="true"><span style={{ transform: `scaleX(${elapsed / duration})` }} /></div>
+    </>
+  );
 }
 
 function StyleOptions({ label, value, icon, children }: { label: string; value?: string; icon: ReactNode; children: ReactNode }) {
@@ -213,6 +225,7 @@ export function StylePanel({
   styleConfig,
   previewConfig,
   previewLabel,
+  showAppliedPreview,
   sampleCue,
   videoInView,
   presets,
@@ -224,6 +237,8 @@ export function StylePanel({
   onAnalyzeEmphasis,
   onChange,
   onPreviewChange,
+  onComparePreview,
+  onReplayOnVideo,
   onViewOnVideo,
   onSavePreset,
   onDeletePreset,
@@ -255,10 +270,15 @@ export function StylePanel({
   const hasOwnCaption = sampleCue !== STYLE_PREVIEW_SAMPLE && Boolean(sampleCue?.text.trim());
   const previewCue = hasOwnCaption && sampleCue ? sampleCue
     : LOOK_SPECIMENS.find(({ look }) => look.id === selectedLook?.id)?.cue ?? STYLE_PREVIEW_SAMPLE;
+  const motionConfig = showAppliedPreview ? styleConfig : displayedConfig;
   const visibleLooks = LOOK_SPECIMENS.filter(({ look }) => filter === 'featured' ? look.featured : look.intent === filter);
   const previewOpen = showPreview || (Boolean(previewConfig) && (!videoInView || headlineStyle));
 
   const replay = () => {
+    if (previewConfig && onReplayOnVideo && videoInView && !showAppliedPreview) {
+      onReplayOnVideo();
+      return;
+    }
     setShowPreview(true);
     setReplayKey((key) => key + 1);
   };
@@ -308,7 +328,9 @@ export function StylePanel({
                 ? `Previewing ${previewLabel ?? selectedLook?.label ?? effectiveEffect.label}`
                 : `Applied ${appliedLook?.label ?? appliedStyle.label}`}
             </span>
-            {!headlineStyle && <span>{effectiveReveal.label} · {effectiveEffect.label}</span>}
+            {showAppliedPreview
+              ? <span>Showing {appliedLook?.label ?? appliedStyle.label}</span>
+              : !headlineStyle && <span>{effectiveReveal.label} · {effectiveEffect.label}</span>}
           </div>
           {previewConfig ? (
             <div className="caption-look-actions">
@@ -326,30 +348,22 @@ export function StylePanel({
             </button>
           )}
         </div>
-        {previewOpen && (
-          <div className="caption-look-player">
-            <div data-testid="live-style-preview" className="caption-look-live" aria-hidden="true">
-              <CaptionMotionPreview key={`${previewCue.id}_${replayKey}`} cue={previewCue} previousCue={!hasOwnCaption && displayedConfig.pageLayout === 'stack' ? STYLE_PREVIEW_SAMPLE : undefined} config={displayedConfig} playing={animating} />
-            </div>
-            <div className="caption-look-transport">
-              <span>{hasOwnCaption ? 'Your caption' : 'Sample caption'}</span>
-              <div className="caption-look-actions">
-                {previewConfig && onViewOnVideo && (
-                  <button type="button" className="caption-look-preview-toggle" onClick={onViewOnVideo}>
-                    Preview on video <ArrowUpRight size={13} aria-hidden="true" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="caption-look-icon"
-                  onClick={() => setAnimating((active) => !active)}
-                  aria-label={animating ? 'Pause motion preview' : 'Play motion preview'}
-                  title={animating ? 'Pause motion preview' : 'Play motion preview'}
-                >
-                  {animating ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
-                </button>
-              </div>
-            </div>
+        {previewConfig && (
+          <div className="caption-look-review">
+            <button type="button" className="caption-look-preview-toggle" aria-label="Compare with applied style"
+              aria-pressed={showAppliedPreview} onClick={onComparePreview}>
+              <Columns2 size={14} aria-hidden="true" /> {showAppliedPreview ? 'Show preview' : 'Compare'}
+            </button>
+            {videoInView && onReplayOnVideo && (
+              <button type="button" className="caption-look-preview-toggle" disabled={showAppliedPreview} onClick={onReplayOnVideo}>
+                <RotateCcw size={13} aria-hidden="true" /> Replay on video
+              </button>
+            )}
+            {onViewOnVideo && (
+              <button type="button" className="caption-look-preview-toggle" onClick={onViewOnVideo}>
+                Preview on video <ArrowUpRight size={13} aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
         <div className="caption-look-mode" role="group" aria-label="Style workspace">
@@ -361,6 +375,33 @@ export function StylePanel({
           ))}
         </div>
       </div>
+
+      {previewOpen && (
+        <div className="caption-look-player">
+          <div data-testid="live-style-preview" className="caption-look-live" aria-hidden="true">
+            <CaptionMotionPreview key={`${previewCue.id}_${replayKey}`} cue={previewCue}
+              previousCue={!hasOwnCaption && motionConfig.pageLayout === 'stack' ? STYLE_PREVIEW_SAMPLE : undefined}
+              config={motionConfig} playing={animating} />
+          </div>
+          <div className="caption-look-transport">
+            <span>{hasOwnCaption ? 'Your caption' : 'Sample caption'}</span>
+            <div className="caption-look-actions">
+              <button type="button" className="caption-look-icon" aria-label="Replay motion preview" title="Replay motion preview"
+                onClick={() => {
+                  setAnimating(true);
+                  setReplayKey((key) => key + 1);
+                }}>
+                <RotateCcw size={13} aria-hidden="true" />
+              </button>
+              <button type="button" className="caption-look-icon" onClick={() => setAnimating((active) => !active)}
+                aria-label={animating ? 'Pause motion preview' : 'Play motion preview'}
+                title={animating ? 'Pause motion preview' : 'Play motion preview'}>
+                {animating ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div role="group" aria-label="Caption style categories" className="caption-look-filters" hidden={styleView !== 'looks'}>
         {LOOK_FILTERS.map((item) => (
@@ -400,9 +441,9 @@ export function StylePanel({
               <span className="caption-look-specimen" aria-hidden="true">
                 <CaptionOverlay cue={cue} previousCue={config.pageLayout === 'stack' ? STYLE_PREVIEW_SAMPLE : undefined}
                   currentTime={getCaptionLookPreviewTime(cue, config)} config={config} />
-                <span className="caption-look-indicator">
+                {(selected || isApplied) && <span className="caption-look-indicator">
                   {isApplied ? <Check size={12} /> : <Play size={10} />}
-                </span>
+                </span>}
               </span>
               <span className="caption-look-card-copy">
                 <strong>{look.label}</strong>

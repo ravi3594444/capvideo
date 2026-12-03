@@ -17,6 +17,11 @@ export const CAPTION_DEPTH_OUTLINE = {
   shadows: [{ color: '#000c', offsetYEm: 0.035, blurEm: 0.05 }],
 };
 
+export const CAPTION_DIFFERENCE_OUTLINE = {
+  stroke: { color: '#09090b', widthEm: 0.085 },
+  shadows: [{ color: '#ffffff70', offsetYEm: 0.015, blurEm: 0.035 }],
+};
+
 const SOFT_SHADOW = [{ color: '#000d', blurEm: 0.22, offsetYEm: 0.07 }];
 const OUTLINE = { color: '#000000', widthEm: 0.086 };
 const HEAVY_OUTLINE = { ...OUTLINE, widthEm: 0.12 };
@@ -77,6 +82,17 @@ export function captionShadowCss(shadow: CaptionShadow): string {
   return `${shadow.offsetXEm ?? 0}em ${shadow.offsetYEm ?? 0}em ${shadow.blurEm}em ${shadow.color}`;
 }
 
+function getInkFillStops(progress: number) {
+  const feather = 0.07;
+  const edge = progress * (1 + feather) - feather;
+  return { solid: edge, edge: edge + feather };
+}
+
+export function captionInkFillCss(baseInk: string, fill: NonNullable<WordVisualSpec['inkFill']>): string {
+  const { solid, edge } = getInkFillStops(fill.progress);
+  return `linear-gradient(to right, ${fill.color} ${solid * 100}%, ${baseInk} ${edge * 100}%)`;
+}
+
 const WIPE_FEATHER = 0.20;
 
 function getWipeStops(progress: number) {
@@ -93,6 +109,8 @@ export function captionWipeCss(progress: number): string {
 export function drawWipedCaptionText(
   ctx: CanvasRenderingContext2D, scratch: CanvasRenderingContext2D, text: string, px: number, ink: string,
   paint: ReturnType<typeof getCaptionWordPaint>, progress: number, wordWidth: number,
+  inkFill?: WordVisualSpec['inkFill'],
+  drawBackground?: (context: CanvasRenderingContext2D) => void,
 ) {
   scratch.clearRect(0, 0, scratch.canvas.width, scratch.canvas.height);
   scratch.save();
@@ -101,7 +119,8 @@ export function drawWipedCaptionText(
   scratch.textAlign = ctx.textAlign;
   scratch.textBaseline = ctx.textBaseline;
   scratch.globalAlpha = ctx.globalAlpha;
-  drawCaptionText(scratch, text, px, ink, paint);
+  drawBackground?.(scratch);
+  drawCaptionText(scratch, text, px, ink, paint, inkFill);
   scratch.globalAlpha = 1;
   const { solid, edge } = getWipeStops(progress);
   const mask = scratch.createLinearGradient((solid - 0.5) * wordWidth, 0, (edge - 0.5) * wordWidth, 0);
@@ -123,6 +142,7 @@ export function drawWipedCaptionText(
 export function drawCaptionText(
   ctx: CanvasRenderingContext2D, text: string, px: number, ink: string,
   { stroke, shadows }: { stroke?: CaptionStroke; shadows: readonly CaptionShadow[] },
+  inkFill?: WordVisualSpec['inkFill'],
 ) {
   const drawStroke = () => {
     if (!stroke) return;
@@ -155,5 +175,15 @@ export function drawCaptionText(
     ctx.restore();
   }
   drawStroke();
-  if (ink !== 'transparent') drawFill();
+  if (ink !== 'transparent') {
+    if (inkFill) {
+      const width = ctx.measureText(text).width;
+      const { solid, edge } = getInkFillStops(inkFill.progress);
+      const fill = ctx.createLinearGradient((solid - 0.5) * width, 0, (edge - 0.5) * width, 0);
+      fill.addColorStop(0, inkFill.color);
+      fill.addColorStop(1, ink);
+      ctx.fillStyle = fill;
+      ctx.fillText(text, 0, 0);
+    } else drawFill();
+  }
 }

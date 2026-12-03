@@ -185,6 +185,26 @@
   cursor: pointer;
 }
 
+.cap-overlay .w[data-ink-text] {
+  position: relative;
+}
+
+.cap-overlay .w[data-ink-text]::after {
+  content: attr(data-ink-text);
+  content: attr(data-ink-text) / "";
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+  background-image: var(--caption-ink-fill);
+  background-origin: content-box;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  -webkit-text-stroke: 0 transparent;
+  text-shadow: none;
+  pointer-events: none;
+}
+
 .st-headline-stack .w {
   padding-block: .04em;
   line-height: 1.06;

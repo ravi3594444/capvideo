@@ -22,8 +22,9 @@ import {
   classifyDroppedFile,
   findActiveCaption,
   findPreviousCaption,
+  findStylePreviewCaption,
   formatSec,
-  getCaptionSpecimenTime,
+  getCaptionLookPreviewTime,
   isWordSpotlightKey,
   STYLE_PREVIEW_SAMPLE,
   toggleCueKeyWord,
@@ -35,31 +36,39 @@ import {
 import { CaptionOverlay } from './CaptionOverlay';
 import { SubjectForeground } from './SubjectForeground';
 import type { NoiseCleanStrength } from '../utils/audioEngine';
+import { DEMO_CLIPS, type DemoClip } from '../utils/sampleClip';
 
-function VideoCaptionOverlay({ videoRef, videoUrl, renderCaptions, styleConfig, stylePreviewCue, currentTime, onSelectCueForEdit }: Pick<
-  VideoStageProps, 'videoRef' | 'videoUrl' | 'renderCaptions' | 'styleConfig' | 'stylePreviewCue' | 'currentTime' | 'onSelectCueForEdit'
+function VideoCaptionOverlay({ videoRef, videoUrl, renderCaptions, styleConfig, stylePreviewCue, previewRun, showAppliedPreview, currentTime, onSelectCueForEdit }: Pick<
+  VideoStageProps, 'videoRef' | 'videoUrl' | 'renderCaptions' | 'styleConfig' | 'stylePreviewCue' | 'previewRun' | 'showAppliedPreview' | 'currentTime' | 'onSelectCueForEdit'
 >) {
   const [frameTime, setFrameTime] = useState<number | null>(null);
+  const [audition, setAudition] = useState<{ run: number; time: number } | null>(null);
+  const startedPreview = useRef<number | null>(null);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     let frame = 0;
-    let lastFrame = 0;
-    const sample = (now: number) => {
-      if (now - lastFrame >= 31) {
-        lastFrame = now;
-        setFrameTime(video.currentTime);
-      }
-      frame = requestAnimationFrame(sample);
+    const hasVideoFrames = typeof video.requestVideoFrameCallback === 'function';
+    const sampleVideoFrame: VideoFrameRequestCallback = (_, { mediaTime }) => {
+      setFrameTime(mediaTime);
+      frame = video.requestVideoFrameCallback(sampleVideoFrame);
     };
-    const start = () => {
-      cancelAnimationFrame(frame);
+    const sample = () => {
       setFrameTime(video.currentTime);
       frame = requestAnimationFrame(sample);
     };
+    const cancelFrame = () => {
+      if (hasVideoFrames) video.cancelVideoFrameCallback(frame);
+      else cancelAnimationFrame(frame);
+    };
+    const start = () => {
+      cancelFrame();
+      setFrameTime(video.currentTime);
+      frame = hasVideoFrames ? video.requestVideoFrameCallback(sampleVideoFrame) : requestAnimationFrame(sample);
+    };
     const stop = () => {
-      cancelAnimationFrame(frame);
+      cancelFrame();
       setFrameTime(null);
     };
 
@@ -69,7 +78,7 @@ function VideoCaptionOverlay({ videoRef, videoUrl, renderCaptions, styleConfig, 
     video.addEventListener('emptied', stop);
     if (!video.paused && !video.ended) start();
     return () => {
-      cancelAnimationFrame(frame);
+      cancelFrame();
       video.removeEventListener('playing', start);
       video.removeEventListener('pause', stop);
       video.removeEventListener('ended', stop);
@@ -77,9 +86,49 @@ function VideoCaptionOverlay({ videoRef, videoUrl, renderCaptions, styleConfig, 
     };
   }, [videoRef, videoUrl]);
 
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video?.paused || !stylePreviewCue || previewRun == null || showAppliedPreview || startedPreview.current === previewRun) return;
+
+    const stillTime = getCaptionLookPreviewTime(stylePreviewCue, styleConfig);
+    const lastTime = Math.max(stylePreviewCue.start, stylePreviewCue.end - 0.001);
+    const previewDuration = 2.6;
+    const firstTime = Math.max(stylePreviewCue.start, Math.min(stillTime - 0.65, lastTime - previewDuration));
+    const stopTime = Math.min(lastTime, firstTime + previewDuration);
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const start = performance.now();
+    let lastPaint = start - 28;
+    let frame: number;
+    const stop = () => {
+      startedPreview.current = previewRun;
+      cancelAnimationFrame(frame);
+      setAudition(null);
+    };
+    const animate = (now: number) => {
+      const elapsed = Math.max(0, now - start) / 1000;
+      const time = reduceMotion ? stillTime : Math.min(stopTime, firstTime + elapsed);
+      startedPreview.current = previewRun;
+      if (reduceMotion || now - lastPaint >= 28 || time >= stopTime) {
+        setAudition({ run: previewRun, time });
+        lastPaint = now;
+      }
+      if (!reduceMotion && time < stopTime) frame = requestAnimationFrame(animate);
+    };
+    frame = requestAnimationFrame(animate);
+    video.addEventListener('playing', stop);
+    video.addEventListener('seeking', stop);
+    return () => {
+      cancelAnimationFrame(frame);
+      video.removeEventListener('playing', stop);
+      video.removeEventListener('seeking', stop);
+    };
+  }, [previewRun, showAppliedPreview, styleConfig, stylePreviewCue, videoRef]);
+
   const time = frameTime ?? currentTime;
   const activeCue = findActiveCaption(renderCaptions, time);
-  const previewCue = frameTime === null && !activeCue?.text.trim() ? stylePreviewCue : null;
+  const auditionTime = audition && audition.run === previewRun ? audition.time : null;
+  const auditionCue = auditionTime == null ? stylePreviewCue : findStylePreviewCaption(renderCaptions, auditionTime);
+  const previewCue = frameTime === null && (auditionTime != null || showAppliedPreview || !activeCue?.text.trim()) ? auditionCue : null;
   const cue = previewCue ?? activeCue;
   if (!cue) return null;
 
@@ -88,14 +137,14 @@ function VideoCaptionOverlay({ videoRef, videoUrl, renderCaptions, styleConfig, 
       <CaptionOverlay
         cue={cue}
         previousCue={styleConfig.pageLayout === 'stack' ? findPreviousCaption(renderCaptions, cue) : null}
-        currentTime={previewCue ? getCaptionSpecimenTime(cue, styleConfig.style) : time}
+        currentTime={previewCue ? auditionTime ?? getCaptionLookPreviewTime(cue, styleConfig) : time}
         config={styleConfig}
         backdropVideo={videoRef}
         subjectOutline
-        onEdit={cue === STYLE_PREVIEW_SAMPLE ? undefined : (index) => onSelectCueForEdit(cue.sourceByWord?.[index] ?? cue)}
+        onEdit={previewCue || cue === STYLE_PREVIEW_SAMPLE ? undefined : (index) => onSelectCueForEdit(cue.sourceByWord?.[index] ?? cue)}
       />
-      {previewCue && <span className="pointer-events-none absolute right-2 top-2 z-[2] rounded bg-black/75 px-2 py-1 text-[11px] text-white">
-        Style preview
+      {previewCue && <span className="pointer-events-none absolute right-2 top-2 z-[2] rounded-md border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-semibold text-white">
+        {showAppliedPreview ? 'Applied style' : previewCue === STYLE_PREVIEW_SAMPLE ? 'Sample caption' : 'Style preview'}
       </span>}
     </>
   );
@@ -115,6 +164,8 @@ interface VideoStageProps {
   renderCaptions: CaptionRenderCue[];
   styleConfig: StyleConfig;
   stylePreviewCue: CaptionRenderCue | null;
+  previewRun?: number | null;
+  showAppliedPreview?: boolean;
   previewLabel?: string | null;
   improveAudio: boolean;
   noiseStrength: NoiseCleanStrength;
@@ -129,7 +180,7 @@ interface VideoStageProps {
   onFileSelected: (file: File) => void;
   onSrtFileDropped: (file: File) => void;
   onDropError: (message: string) => void;
-  onLoadSampleClip: () => void;
+  onLoadSampleClip: (clip: DemoClip) => void;
   onStartNewProject: () => void;
   onAspectChange: (aspect: AspectRatio) => void;
   onTrimChange: (which: 'start' | 'end', value: number) => void;
@@ -159,6 +210,8 @@ export function VideoStage({
   renderCaptions,
   styleConfig,
   stylePreviewCue,
+  previewRun = null,
+  showAppliedPreview = false,
   previewLabel = null,
   improveAudio,
   noiseStrength,
@@ -259,7 +312,7 @@ export function VideoStage({
                 <h2 className="workspace-section-title">Preview</h2>
               </CardTitle>
               {videoUrl && <CardDescription title={fileInfo} className="editor-preview-filename truncate text-xs tabular-nums" data-auditioning={Boolean(previewLabel)}>
-                {previewLabel ? `Previewing ${previewLabel}` : fileInfo}
+                {showAppliedPreview ? 'Showing applied style' : previewLabel ? `Previewing ${previewLabel}` : fileInfo}
               </CardDescription>}
             </div>
             {videoUrl && (
@@ -528,17 +581,29 @@ export function VideoStage({
                         <Plus className="size-3.5" aria-hidden="true" /> New project
                       </Button>
                     ) : (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="lg"
-                        disabled={loadingSample}
-                        onClick={onLoadSampleClip}
-                        className="cursor-pointer"
-                      >
-                        <Play className="size-3.5" aria-hidden="true" />
-                        {loadingSample ? 'Loading sample…' : 'Try a sample clip'}
-                      </Button>
+                      <Popover.Root>
+                        <Popover.Trigger render={<Button type="button" variant="ghost" size="lg" className="cursor-pointer" />}
+                          disabled={loadingSample}>
+                          <Play className="size-3.5" aria-hidden="true" />
+                          {loadingSample ? 'Loading sample…' : 'Try a sample clip'}
+                        </Popover.Trigger>
+                        <Popover.Portal>
+                          <Popover.Positioner side="bottom" align="start" sideOffset={8} collisionPadding={12} className="editor-clip-positioner">
+                            <Popover.Popup className="editor-clip-settings !w-56">
+                              <Popover.Title className="editor-clip-settings-heading">Sample videos</Popover.Title>
+                              <div className="grid gap-1">
+                                {DEMO_CLIPS.map((clip) => (
+                                  <Popover.Close key={clip.id} onClick={() => onLoadSampleClip(clip)}
+                                    className="flex items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">
+                                    <img src={clip.poster} alt="" width={29} height={38} className="h-[38px] w-[29px] rounded object-cover" />
+                                    <span>{clip.label}</span>
+                                  </Popover.Close>
+                                ))}
+                              </div>
+                            </Popover.Popup>
+                          </Popover.Positioner>
+                        </Popover.Portal>
+                      </Popover.Root>
                     )}
                   </div>
                   {draftToResume && (
@@ -610,6 +675,8 @@ export function VideoStage({
                 currentTime={currentTime}
                 styleConfig={styleConfig}
                 stylePreviewCue={stylePreviewCue}
+                previewRun={previewRun}
+                showAppliedPreview={showAppliedPreview}
                 onSelectCueForEdit={onSelectCueForEdit}
               />
             )}

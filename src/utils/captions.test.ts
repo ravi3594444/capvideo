@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ALLOWED_STYLES } from '../lib/validation';
-import { getCaptionGlow, getCaptionWordPaint } from './captionPaint';
+import { captionInkFillCss, getCaptionGlow, getCaptionWordPaint } from './captionPaint';
 import {
   buildSrt,
   captionsFromSegments,
@@ -349,8 +349,10 @@ test('featured preset settings use existing saved styles and create distinct cap
   assert.equal(nextCandyWord.backgroundColor, null);
 
   const typeRemix = config('pack-type-remix');
+  const baseBeat = getWordVisualSpec({ ...typeRemix, ...beat, wordIndex: 0 });
   const monoBeat = getWordVisualSpec({ ...typeRemix, ...beat });
   const serifBeat = getWordVisualSpec({ ...typeRemix, ...beat, wordIndex: 2, activeWordIndex: 2 });
+  assert.equal(baseBeat.fontCss, getCaptionFontStack(typeRemix.fontFamily));
   assert.equal(monoBeat.displayText, 'SPOKEN');
   assert.match(monoBeat.fontCss, /JetBrains Mono/);
   assert.equal(serifBeat.fontStyle, 'italic');
@@ -672,12 +674,25 @@ test('depth captions drift as a large, two-tone stack and hero motion follows a 
 test('long cues turn into timed phrases of at most two rows, with a compact tail', () => {
   const cue = { id: 'long', start: 2, end: 11, text: 'One two three four five six seven eight nine' };
   const layout = createCaptionLayout(cue, DEFAULT_STYLE_CONFIG, 4, measureCaptionTestText);
-  assert.deepEqual(layout.pages.map(page => [page.start, page.end]), [[2, 6], [6, 9], [9, 11]]);
+  assert.deepEqual(layout.pages.map(page => [page.start, page.end]), [[2, 5], [5, 9], [9, 11]]);
   assert.deepEqual(layout.pages.map(page => page.rows.flatMap(row => row.words.map(item => item.word))), [
-    ['One', 'two', 'three', 'four'], ['five', 'six', 'seven'], ['eight', 'nine'],
+    ['One', 'two', 'three'], ['four', 'five', 'six', 'seven'], ['eight', 'nine'],
   ]);
   assert.ok(layout.pages.every(page => page.rows.length === 2));
   assert.equal(getActiveCaptionPage(layout, getActiveWordIndex(cue, 8.8)), layout.pages[1]);
+});
+
+test('line breaks keep short phrases together and dense captions get an extra page', () => {
+  const cue = { id: 'phrases', start: 2, end: 6, text: 'Hold on for a moment.' };
+  const config = { ...DEFAULT_STYLE_CONFIG, style: 'st-minimal', effect: 'none' } as const;
+  const words = createCaptionLayout(cue, config, 8, measureCaptionTestText).pages.map(page =>
+    page.rows.flatMap(row => row.words.map(item => item.word)).join(' '));
+  assert.deepEqual(words, ['Hold on', 'for a moment.']);
+
+  const dense = { ...cue, text: 'Longer moments deserve room' };
+  const layout = createCaptionLayout(dense, config, 5, measureCaptionTestText);
+  assert.deepEqual(layout.pages.map(page => page.firstWordIndex), [0, 2]);
+  assert.ok(layout.pages.every(page => page.rows.every(row => row.width <= 5)));
 });
 
 test('Contrast Cut follows an exact spoken occurrence and survives draft storage and splitting', () => {
@@ -818,21 +833,53 @@ test('Headline Stack writes longer words more slowly and settles within short ca
   assert.equal(frame('productivity', 0.23, 0.28).wipe, undefined);
 });
 
-test('caption badges respect the chosen accent and outlines use a common paint specification', () => {
-  const active = { word: 'color', wordIndex: 0, activeWordIndex: 0, accentColor: '#20202a' };
-  for (const style of ['st-karaoke', 'st-classic'] as const) {
-    const spec = getWordVisualSpec({ ...active, style, revealMode: 'karaoke' });
-    assert.equal(spec.backgroundColor, active.accentColor);
-    assert.equal(spec.color, '#ffffff');
-    assert.equal(getCaptionWordPaint(spec).stroke, undefined);
-    assert.deepEqual(getCaptionWordPaint(spec).shadows, []);
-  }
+test('highlight chips, classic outlines and progressive karaoke have distinct paint', () => {
+  const active = { word: 'color', wordIndex: 0, activeWordIndex: 0, accentColor: '#ffd60a' };
+  const highlight = getWordVisualSpec({ ...active, style: 'st-highlight', revealMode: 'karaoke' });
+  assert.equal(highlight.backgroundColor, active.accentColor);
+  assert.equal(highlight.color, '#111111');
+  assert.equal(getCaptionWordPaint(highlight).stroke, undefined);
+
+  const classic = getWordVisualSpec({ ...active, style: 'st-classic', revealMode: 'karaoke' });
+  assert.equal(classic.backgroundColor, null);
+  assert.equal(classic.color, active.accentColor);
+  assert.deepEqual(getCaptionWordPaint(classic).stroke, { color: '#09090d', widthEm: 0.10 });
+
+  const karaoke = { ...active, style: 'st-karaoke', revealMode: 'karaoke', wordDurationSec: 0.4 } as const;
+  const sung = getWordVisualSpec({ ...karaoke, wordElapsedSec: 0.2 });
+  assert.equal(sung.backgroundColor, null);
+  assert.deepEqual(sung.inkFill, { color: active.accentColor, progress: 0.5 });
+  assert.match(captionInkFillCss(sung.color, sung.inkFill!), /^linear-gradient\(to right, #ffd60a.+#f1f2f6/);
+  assert.equal(getWordVisualSpec({ ...karaoke, wordElapsedSec: 0 }).inkFill, undefined);
+  assert.equal(getWordVisualSpec({ ...karaoke, wordElapsedSec: 0.4 }).color, active.accentColor);
+  assert.equal(getWordVisualSpec({ ...karaoke, activeWordIndex: 1, wordElapsedSec: 0 }).color, active.accentColor);
+  assert.equal(getWordVisualSpec({ ...karaoke, wordIndex: 1 }).color, '#f1f2f6');
+
   const contrast = getWordVisualSpec({ ...active, style: 'st-classic', revealMode: 'spotlight', effect: 'maskSlide' });
   assert.equal(contrast.backgroundColor, null);
   assert.equal(contrast.color, '#ffffff');
 
   const rim = getWordVisualSpec({ ...active, style: 'st-hormozi', revealMode: 'flash' });
   assert.deepEqual(getCaptionWordPaint(rim).stroke, { color: '#000000', widthEm: 0.12 });
+});
+
+test('flash typography stays stable and neon keeps its semantic accent after the spoken beat', () => {
+  const active = { word: 'breakthrough', wordIndex: 1, activeWordIndex: 1, accentColor: '#b7ef80' };
+  for (const style of ['st-cinema', 'st-editorial', 'st-minimal'] as const) {
+    const settings = { ...active, style, revealMode: 'flash', isSpotlightKey: true, isNegative: true } as const;
+    const spoken = getWordVisualSpec(settings);
+    const upcoming = getWordVisualSpec({ ...settings, activeWordIndex: 0 });
+    assert.deepEqual(spoken, upcoming);
+  }
+  const neon = { ...active, style: 'st-neon', revealMode: 'spotlight', effect: 'neonPulse' } as const;
+  const support = getWordVisualSpec({ ...neon, wordElapsedSec: 0.1 });
+  const before = getWordVisualSpec({ ...neon, activeWordIndex: 0, isSpotlightKey: true });
+  const accent = getWordVisualSpec({ ...neon, wordElapsedSec: 0.1, isSpotlightKey: true });
+  const held = getWordVisualSpec({ ...neon, activeWordIndex: 2, isSpotlightKey: true });
+  assert.deepEqual([support.color, before.color, accent.color, held.color], ['#ffffff', '#ffffff', '#b7ef80', '#b7ef80']);
+  assert.ok(accent.glow!.strength > held.glow!.strength && held.glow!.strength > support.glow!.strength);
+  const caution = getWordVisualSpec({ ...neon, wordElapsedSec: 0.1, isSpotlightKey: true, emphasisRole: 'caution' });
+  assert.equal(caution.color, '#ff9b9f');
 });
 
 test('local emphasis reads figures and nearby negation without coloring filler words', () => {

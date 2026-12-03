@@ -21,8 +21,8 @@ import {
   type CaptionCue,
   type StyleConfig,
 } from './captions';
-import { CAPTION_DEPTH_OUTLINE, drawCaptionText, drawWipedCaptionText, getCaptionWordPaint } from './captionPaint';
-import { createHeadlineBackdropSampler } from './headlineStack';
+import { CAPTION_DEPTH_OUTLINE, CAPTION_DIFFERENCE_OUTLINE, drawCaptionText, drawWipedCaptionText, getCaptionWordPaint } from './captionPaint';
+import { createHeadlineBackdropSampler, HEADLINE_WORD_PADDING } from './headlineStack';
 import type { AudioGraphHandle, NoiseCleanStrength } from './audioEngine';
 
 export const VIDEO_EXPORT_DIMENSIONS = {
@@ -75,9 +75,9 @@ function snapshotVideo(video: HTMLVideoElement, target: CanvasRenderingContext2D
 async function loadCaptionFonts(captions: CaptionCue[], config: StyleConfig) {
   const fonts = new Set<string>();
   const text = captions.map(cue => cue.text).join('');
-  const glyphs = [...new Set(text)].join('');
-  if (!glyphs) return;
-  for (const wordIndex of [0, 1]) {
+  if (!text) return;
+  const glyphs = [...new Set(text + text.toUpperCase())].join('');
+  for (const wordIndex of [0, 1, 2]) {
     for (const activeWordIndex of [wordIndex - 1, wordIndex, wordIndex + 1]) {
       for (const isSpotlightKey of [false, true]) {
         const spec = getWordVisualSpec({
@@ -313,7 +313,9 @@ export async function exportBurnedInWebM(
     videoContext.fillStyle = '#000';
     videoContext.fillRect(0, 0, canvas.width, canvas.height);
     videoContext.drawImage(source, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
-    const outlines: { transform: DOMMatrix; font: string; px: number; opacity: number; text: string }[] = [];
+    const outlines: {
+      transform: DOMMatrix; font: string; px: number; opacity: number; text: string; wipe?: number; width: number;
+    }[] = [];
 
     if (cue) {
       if (captionLayer) ctx.clearRect(0, 0, width, height);
@@ -409,7 +411,6 @@ export async function exportBurnedInWebM(
           });
           if (spec.isHidden) continue;
           const color = row.color ?? spec.color;
-          const padding = px * CAPTION_LAYOUT.wordPadding;
 
           ctx.save();
           ctx.translate(x, y + spec.translateYEm * px);
@@ -418,18 +419,6 @@ export async function exportBurnedInWebM(
           ctx.globalAlpha = spec.opacity;
           ctx.font = `${spec.fontStyle} ${spec.fontWeight} ${px}px ${spec.fontCss}`;
           ctx.textAlign = 'center';
-          if (foreground) {
-            outlines.push({ transform: ctx.getTransform(), font: ctx.font, px, opacity: spec.opacity, text: spec.displayText });
-          }
-
-          if (spec.backgroundColor) {
-            const backgroundWidth = ctx.measureText(spec.displayText).width + padding * 2;
-            ctx.fillStyle = spec.backgroundColor;
-            ctx.beginPath();
-            ctx.roundRect(-backgroundWidth / 2, -px * 0.635, backgroundWidth, px * 1.27, px * (spec.borderRadiusEm ?? 0.22));
-            ctx.fill();
-          }
-
           const paint = getCaptionWordPaint(spec, color);
           if (spec.wipe !== undefined && !wipeContext) {
             const layer = document.createElement('canvas');
@@ -437,10 +426,24 @@ export async function exportBurnedInWebM(
             layer.height = canvas.height;
             wipeContext = layer.getContext('2d') ?? undefined;
           }
+          const wordPadding = headlineStack ? HEADLINE_WORD_PADDING : CAPTION_LAYOUT.wordPadding;
+          const paintedWidth = ctx.measureText(spec.displayText).width + 2 * wordPadding * px;
+          if (foreground || captionLayer) {
+            outlines.push({ transform: ctx.getTransform(), font: ctx.font, px, opacity: spec.opacity,
+              text: spec.displayText, wipe: spec.wipe, width: paintedWidth });
+          }
+          const backgroundColor = spec.backgroundColor;
+          const drawBackground = backgroundColor ? (context: CanvasRenderingContext2D) => {
+            context.fillStyle = backgroundColor;
+            context.beginPath();
+            context.roundRect(-paintedWidth / 2, -px * 0.635, paintedWidth, px * 1.27, px * (spec.borderRadiusEm ?? 0.22));
+            context.fill();
+          } : undefined;
           if (spec.wipe !== undefined && wipeContext) {
-            drawWipedCaptionText(ctx, wipeContext, spec.displayText, px, color, paint, spec.wipe, slotWidth * px);
+            drawWipedCaptionText(ctx, wipeContext, spec.displayText, px, color, paint, spec.wipe, paintedWidth, spec.inkFill, drawBackground);
           } else {
-            drawCaptionText(ctx, spec.displayText, px, color, paint);
+            drawBackground?.(ctx);
+            drawCaptionText(ctx, spec.displayText, px, color, paint, spec.inkFill);
           }
           ctx.restore();
         }
@@ -455,8 +458,7 @@ export async function exportBurnedInWebM(
       }
     }
 
-    if (foreground && cue && foreground.mask.drawForeground(foreground.ctx, source, width, height)) {
-      videoContext.drawImage(foreground.ctx.canvas, 0, 0);
+    const drawOutlines = (paint: typeof CAPTION_DEPTH_OUTLINE) => {
       for (const word of outlines) {
         videoContext.save();
         videoContext.setTransform(word.transform);
@@ -464,10 +466,19 @@ export async function exportBurnedInWebM(
         videoContext.textAlign = 'center';
         videoContext.textBaseline = 'middle';
         videoContext.globalAlpha = word.opacity;
-        drawCaptionText(videoContext, word.text, word.px, 'transparent', CAPTION_DEPTH_OUTLINE);
+        if (word.wipe !== undefined && wipeContext) {
+          drawWipedCaptionText(videoContext, wipeContext, word.text, word.px, 'transparent', paint, word.wipe, word.width);
+        } else {
+          drawCaptionText(videoContext, word.text, word.px, 'transparent', paint);
+        }
         videoContext.restore();
       }
+    };
+    if (foreground && cue && foreground.mask.drawForeground(foreground.ctx, source, width, height)) {
+      videoContext.drawImage(foreground.ctx.canvas, 0, 0);
+      drawOutlines(CAPTION_DEPTH_OUTLINE);
     }
+    if (captionLayer) drawOutlines(CAPTION_DIFFERENCE_OUTLINE);
   };
 
   let lastFrameTime = trimStart;

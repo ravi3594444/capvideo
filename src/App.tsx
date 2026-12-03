@@ -65,7 +65,7 @@ import {
   type AudioGraphHandle,
   type NoiseCleanStrength,
 } from './utils/audioEngine';
-import { loadSampleCreatorClip, SAMPLE_CLIP_CAPTIONS } from './utils/sampleClip';
+import { loadSampleCreatorClip, type DemoClip } from './utils/sampleClip';
 import { useIsCompactLayout } from './hooks/useMediaQuery';
 import {
   deleteProjectFromFirestore,
@@ -194,10 +194,13 @@ function StudioApp() {
   const [previewStyleState, setPreviewStyleState] = useState<{
     config: StyleConfig;
     label: string;
+    compareApplied?: boolean;
   } | null>(null);
+  const [stylePreviewRun, setStylePreviewRun] = useState(0);
   const [captionHistory, setCaptionHistory] = useState<CaptionHistoryState>(() => createCaptionHistory([]));
 
-  const stageStyleConfig = previewStyleState?.config ?? styleConfig;
+  const previewShowingApplied = previewStyleState?.compareApplied === true;
+  const stageStyleConfig = previewShowingApplied ? styleConfig : previewStyleState?.config ?? styleConfig;
 
   const captions = captionHistory.present;
   const renderCaptions = useMemo(() => stageStyleConfig.style === 'st-headline-stack' ? prepareHeadlineCues(captions) : captions,
@@ -492,6 +495,14 @@ function StudioApp() {
     window.scrollTo(0, 0);
   };
 
+  const replayStyleOnVideo = () => {
+    if (videoExportingRef.current) return;
+    videoRef.current?.pause();
+    setPreviewStyleState((current) => current ? { ...current, compareApplied: false } : current);
+    setStylePreviewRun((current) => current + 1);
+    if (isCompact) openMobilePreview();
+  };
+
   const handleSrtFileDropped = async (file: File) => {
     try {
       const text = await file.text();
@@ -509,14 +520,14 @@ function StudioApp() {
     }
   };
 
-  const handleLoadSampleClip = async () => {
+  const handleLoadSampleClip = async (clip: DemoClip) => {
     const version = ++mediaLoadVersion.current;
     setLoadingSample(true);
     try {
-      const sampleFile = await loadSampleCreatorClip();
+      const sampleFile = await loadSampleCreatorClip(clip);
       if (version !== mediaLoadVersion.current) return;
       handleFileSelected(sampleFile);
-      setCaptionHistory((history) => history.present.length ? history : commitCaptionHistory(history, SAMPLE_CLIP_CAPTIONS));
+      setCaptionHistory((history) => history.present.length ? history : commitCaptionHistory(history, clip.captions));
     } catch (err) {
       if (version !== mediaLoadVersion.current) return;
       setLoadingSample(false);
@@ -977,7 +988,9 @@ function StudioApp() {
                       renderCaptions={renderCaptions}
                       styleConfig={stageStyleConfig}
                       stylePreviewCue={previewStyleState ? stylePreviewCue : null}
-                      previewLabel={isCompact ? previewStyleState?.label ?? null : null}
+                      previewLabel={previewStyleState?.label ?? null}
+                      previewRun={previewStyleState ? stylePreviewRun : null}
+                      showAppliedPreview={previewShowingApplied}
                       improveAudio={improveAudio}
                       noiseStrength={noiseStrength}
                       audioMeterPct={audioMeterPct}
@@ -990,7 +1003,7 @@ function StudioApp() {
                       onFileSelected={handleFileSelected}
                       onSrtFileDropped={(file) => void handleSrtFileDropped(file)}
                       onDropError={(msg) => toast.error(msg)}
-                      onLoadSampleClip={() => void handleLoadSampleClip()}
+                      onLoadSampleClip={(clip) => void handleLoadSampleClip(clip)}
                       draftToResume={draftToResume && {
                         title: draftToResume.projectTitle,
                         onResume: () => openLocalProject(draftToResume),
@@ -1144,6 +1157,10 @@ function StudioApp() {
                       styleConfig={styleConfig}
                       previewConfig={previewStyleState?.config ?? null}
                       previewLabel={previewStyleState?.label ?? null}
+                      showAppliedPreview={previewShowingApplied}
+                      onComparePreview={() => setPreviewStyleState((current) => current
+                        ? { ...current, compareApplied: !current.compareApplied }
+                        : current)}
                       sampleCue={stylePreviewCue}
                       videoInView={!isCompact && Boolean(videoUrl)}
                       analyzingEmphasis={analyzingEmphasis}
@@ -1162,9 +1179,11 @@ function StudioApp() {
                           setPreviewStyleState(null);
                         } else {
                           setPreviewStyleState({ config: next, label: label ?? 'Preview' });
+                          setStylePreviewRun((current) => current + 1);
                         }
                       }}
-                      onViewOnVideo={isCompact && videoUrl ? openMobilePreview : undefined}
+                      onViewOnVideo={isCompact && videoUrl ? previewShowingApplied ? openMobilePreview : replayStyleOnVideo : undefined}
+                      onReplayOnVideo={videoUrl ? replayStyleOnVideo : undefined}
                       onSavePreset={async (name) => {
                         if (!user) return;
                         await saveStylePresetToFirestore(user.uid, {

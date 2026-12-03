@@ -808,14 +808,17 @@ export interface CaptionContainerSpec {
 export function getCaptionContainerSpec(style: CaptionStyle, effect?: EntranceEffect, accentColor?: string): CaptionContainerSpec {
   const hasDarkTint = style === 'st-cinema' && accentColor && /^#[\da-f]{6}$/i.test(accentColor) && !isLightColor(accentColor);
   const isEditorialStrip = style === 'st-editorial' && effect === 'maskSlide';
+  const isWhiteLabel = style === 'st-minimal' && effect === 'flipUp';
   const backdropColor = style === 'st-cinema' ? (hasDarkTint ? `${accentColor}e6` : 'rgba(10, 10, 14, 0.78)')
-    : style === 'st-minimal' && effect === 'flipUp' ? '#f9f8f6'
+    : isWhiteLabel ? '#f9f8f6'
     : isEditorialStrip ? accentColor ?? '#9d2438'
     : null;
+  const backdropRadiusEm = isEditorialStrip || isWhiteLabel || effect === 'typewriter' ? 0.12
+    : style === 'st-cinema' && effect === 'fadeIn' ? 0.20 : 0.32;
   return {
     hasFullLineBackdrop: Boolean(backdropColor),
     backdropColor,
-    backdropRadiusEm: isEditorialStrip ? 0.12 : 0.32,
+    backdropRadiusEm,
   };
 }
 
@@ -1285,11 +1288,13 @@ export interface WordVisualSpec {
   outlineColor?: string;
   outlineWidthEm?: number;
   glow?: { strength: number; spread: number };
+  inkFill?: { color: string; progress: number };
   wipe?: number;
   borderRadiusEm?: number;
 }
 
 const SCRAMBLE_GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#@$%';
+const SPOTLIGHT_INKS = { positive: '#b7edc5', caution: '#ff9b9f', number: '#9fdbff' };
 
 function scrambleString(word: string, revealRatio: number, seed: number): string {
   if (revealRatio >= 1) return word;
@@ -1356,9 +1361,12 @@ export function getWordVisualSpec(opts: {
   const isOn = wordIndex === activeWordIndex;
   const isPast = wordIndex < activeWordIndex;
   const isFuture = wordIndex > activeWordIndex;
-  const typeAccent = isSpotlightKey || (effectiveReveal !== 'spotlight' && isOn);
+  const typeAccent = isSpotlightKey || (effectiveReveal === 'karaoke' && isOn);
+  const semanticInk = emphasisRole && emphasisRole !== 'key' ? SPOTLIGHT_INKS[emphasisRole]
+    : isNegative ? SPOTLIGHT_INKS.caution : accentColor;
   const wordTime = opts.wordStartSec === undefined ? wordElapsedSec ?? cueElapsedSec : currentTimeSec - opts.wordStartSec;
   const wordInterval = opts.wordIntervalSec ?? wordDurationSec;
+  const beat = isOn ? captionBeat(wordTime, Math.min(0.28, wordInterval)) : 0;
 
   const baseFont = getCaptionFontStack(fontFamily ?? CAPTION_STYLE_CATALOG.find(entry => entry.id === style)?.defaultFont);
   const serifFont = '"Playfair Display", Georgia, serif';
@@ -1421,11 +1429,11 @@ export function getWordVisualSpec(opts: {
       spec = {
         displayText: word,
         fontCss: baseFont,
-        fontWeight: isSpotlightKey ? 800 : 600,
+        fontWeight: 650,
         fontStyle: 'normal',
-        color: isOn ? '#ffffff' : 'rgba(255, 255, 255, 0.92)',
+        color: '#ffffff',
         backgroundColor: null,
-        opacity: isOn ? 1 : 0.92,
+        opacity: 1,
         scale: 1,
         translateYEm: 0,
         rotateDeg: 0,
@@ -1438,11 +1446,11 @@ export function getWordVisualSpec(opts: {
         displayText: word,
         fontCss: baseFont,
         fontWeight: 700,
-        fontStyle: isOn || isSpotlightKey ? 'italic' : 'normal',
-        color: isOn || isSpotlightKey ? accentColor : '#ffffff',
+        fontStyle: typeAccent ? 'italic' : 'normal',
+        color: typeAccent ? accentColor : '#fff4e6',
         backgroundColor: null,
         opacity: 1,
-        scale: isOn ? 1.08 : 1,
+        scale: 1,
         translateYEm: 0,
         rotateDeg: 0,
         shadowMode: 'soft',
@@ -1453,9 +1461,9 @@ export function getWordVisualSpec(opts: {
       spec = {
         displayText: word,
         fontCss: baseFont,
-        fontWeight: isOn || isSpotlightKey ? 700 : 500,
+        fontWeight: 550,
         fontStyle: 'normal',
-        color: isOn ? '#ffffff' : '#e4e4e7',
+        color: effectiveReveal === 'karaoke' && !isOn ? '#e4e4e7' : '#ffffff',
         backgroundColor: null,
         opacity: 1,
         scale: 1,
@@ -1498,15 +1506,15 @@ export function getWordVisualSpec(opts: {
       break;
 
     case 'st-kinetic-mix': {
-      const activeOrKey = (effectiveReveal === 'build' ? !isFuture : isOn) || isSpotlightKey;
-      const useMono = activeOrKey && wordIndex % 2 === 1;
-      const useSerif = activeOrKey && wordIndex % 2 === 0;
+      const beatType = wordIndex % 3;
+      const useMono = beatType === 1;
+      const useSerif = beatType === 2;
       spec = {
         displayText: useMono ? word.toUpperCase() : word,
         fontCss: useMono ? monoFont : useSerif ? serifFont : baseFont,
-        fontWeight: activeOrKey ? 700 : 600,
+        fontWeight: 700,
         fontStyle: useSerif ? 'italic' : 'normal',
-        color: activeOrKey ? accentColor : '#ffffff',
+        color: isPast || isOn ? accentColor : '#ffffff',
         backgroundColor: null,
         opacity: 1,
         scale: isOn ? 1.18 : 1,
@@ -1521,10 +1529,10 @@ export function getWordVisualSpec(opts: {
       spec = {
         displayText: word,
         fontCss: baseFont,
-        fontWeight: isOn ? 700 : 500,
+        fontWeight: 700,
         fontStyle: 'normal',
         color: isOn || isSpotlightKey ? accentColor : '#ffffff',
-        backgroundColor: isOn ? 'rgba(255, 255, 255, 0.14)' : null,
+        backgroundColor: null,
         opacity: isFuture ? 0.28 : 1,
         scale: 1,
         translateYEm: 0,
@@ -1581,25 +1589,28 @@ export function getWordVisualSpec(opts: {
       };
       break;
 
-    case 'st-karaoke':
+    case 'st-karaoke': {
+      const progress = effectiveReveal === 'karaoke'
+        ? isPast ? 1 : isOn ? Math.max(0, Math.min(1, wordTime / Math.max(0.001, wordDurationSec))) : 0
+        : 0;
       spec = {
         displayText: word,
         fontCss: baseFont,
-        fontWeight: 800,
+        fontWeight: 750,
         fontStyle: 'normal',
-        color: isOn
-          ? getCaptionContrastInk(accentColor)
-          : isPast
-            ? '#e6e6ea'
-            : '#ffffff',
-        backgroundColor: isOn ? accentColor : null,
-        opacity: !isOn && isFuture ? 0.92 : 1,
-        scale: isOn ? 1.14 : 1,
+        color: progress === 1 ? accentColor : '#f1f2f6',
+        inkFill: progress > 0 && progress < 1 ? { color: accentColor, progress } : undefined,
+        backgroundColor: null,
+        opacity: 1,
+        scale: 1,
         translateYEm: 0,
         rotateDeg: 0,
-        shadowMode: isOn ? 'none' : 'outline',
+        shadowMode: 'soft',
+        outlineColor: progress > 0 && !isLightColor(accentColor) ? '#ffffffd9' : '#121218',
+        outlineWidthEm: 0.068,
       };
       break;
+    }
 
     case 'st-bounce':
       spec = {
@@ -1617,23 +1628,48 @@ export function getWordVisualSpec(opts: {
       };
       break;
 
-    case 'st-neon':
+    case 'st-neon': {
+      const accentVisible = isSpotlightKey && (isPast || (isOn && wordTime >= 0));
       spec = {
         displayText: word,
         fontCss: baseFont,
-        fontWeight: 800,
+        fontWeight: 750,
         fontStyle: 'normal',
-        color: accentColor,
+        color: accentVisible ? semanticInk : '#ffffff',
         backgroundColor: null,
         opacity: 1,
-        scale: isOn ? 1.2 : 1,
+        scale: 1,
         translateYEm: 0,
         rotateDeg: 0,
-        shadowMode: 'neon',
+        shadowMode: 'soft',
+        outlineColor: '#17161e',
+        outlineWidthEm: 0.048,
+        glow: accentVisible
+          ? { strength: 0.78 + (effect === 'neonPulse' ? beat * 0.22 : 0), spread: 0.49 }
+          : { strength: 0.40, spread: 0.26 },
+        isSpotlightKey,
+      };
+      break;
+    }
+
+    case 'st-classic':
+      spec = {
+        displayText: word,
+        fontCss: baseFont,
+        fontWeight: 750,
+        fontStyle: 'normal',
+        color: effectiveReveal === 'karaoke' && isOn ? accentColor : '#ffffff',
+        backgroundColor: null,
+        opacity: 1,
+        scale: 1,
+        translateYEm: 0,
+        rotateDeg: 0,
+        shadowMode: 'outline',
+        outlineColor: effectiveReveal === 'karaoke' && isOn && !isLightColor(accentColor) ? '#ffffffd9' : '#09090d',
+        outlineWidthEm: 0.10,
       };
       break;
 
-    case 'st-classic':
     case 'st-highlight':
     default:
       spec = {
@@ -1641,13 +1677,13 @@ export function getWordVisualSpec(opts: {
         fontCss: baseFont,
         fontWeight: 800,
         fontStyle: 'normal',
-        color: isOn ? getCaptionContrastInk(accentColor) : '#ffffff',
-        backgroundColor: isOn ? accentColor : null,
+        color: isOn && effectiveReveal !== 'flash' ? getCaptionContrastInk(accentColor) : '#ffffff',
+        backgroundColor: isOn && effectiveReveal !== 'flash' ? accentColor : null,
         opacity: 1,
         scale: 1,
         translateYEm: 0,
         rotateDeg: 0,
-        shadowMode: isOn ? 'none' : 'outline',
+        shadowMode: isOn && effectiveReveal !== 'flash' ? 'none' : 'outline',
       };
       break;
   }
@@ -1686,9 +1722,9 @@ export function getWordVisualSpec(opts: {
     spec.fontCss = '"Caveat", "Playfair Display", Georgia, cursive';
     spec.fontWeight = 700;
     spec.fontStyle = 'normal';
-    spec.color = wordIndex % 2 === 0 ? accentColor : '#ffc1a9';
+    spec.color = isSpotlightKey ? accentColor : '#ffe9d9';
     spec.scale = isOn ? 1.1 : 1;
-  } else if (style === 'st-highlight' && isOn) {
+  } else if (style === 'st-highlight' && spec.backgroundColor !== null) {
     const usesKeywordTag = effect === 'fadeIn' || effect === 'maskSlide';
     if (usesKeywordTag && !isSpotlightKey) {
       spec.backgroundColor = null;
@@ -1718,19 +1754,17 @@ export function getWordVisualSpec(opts: {
     if (isFuture) {
       spec.isHidden = true;
     }
-  } else if (effectiveReveal === 'spotlight') {
+  } else if (effectiveReveal === 'spotlight' && style !== 'st-neon') {
     if (isSpotlightKey) {
       spec.isSpotlightKey = true;
       spec.scale = energetic ? Math.max(spec.scale, 1.25) : 1;
       spec.fontWeight = 800;
-      if (spec.backgroundColor === null) spec.color = isNegative && !isOn ? '#fb7185' : accentColor;
+      if (spec.backgroundColor === null) spec.color = semanticInk;
     } else {
       if (!isOn) spec.opacity = Math.min(spec.opacity, 0.84);
       if (!energetic) spec.scale = 1;
       else if (!isOn) spec.scale = Math.min(spec.scale, 0.96);
     }
-  } else if (isSpotlightKey && isNegative && !isOn && style !== 'st-hormozi') {
-    spec.color = '#fb7185';
   }
 
   // Axis 2: Deterministic Frame-Time Entrance Effect
@@ -1739,7 +1773,6 @@ export function getWordVisualSpec(opts: {
   const entranceSpan = wordEntrance ? wordInterval : cueDurationSec;
   const progress = Math.max(0, Math.min(1, entranceTime / Math.max(0.001, Math.min(0.28, entranceSpan * 0.65))));
   const easeOut = 1 - Math.pow(1 - progress, 3);
-  const beat = isOn ? captionBeat(wordTime, Math.min(0.28, wordInterval)) : 0;
   if (wordElapsedSec !== undefined && isOn && !usesHeadlineLayout(style, effect)) {
     const strength = effectiveReveal === 'pop' ? 0.24 + beat * 0.48 : beat;
     spec.scale = 1 + (spec.scale - 1) * strength;
@@ -1765,8 +1798,8 @@ export function getWordVisualSpec(opts: {
     const waveTime = cueElapsedSec - (wordIndex % 3) * 0.035;
     spec.translateYEm -= captionBeat(waveTime, 0.32) * 0.07;
   } else if (effect === 'neonPulse') {
-    spec.shadowMode = 'neon';
-    spec.scale *= 1 + beat * 0.035;
+    if (style !== 'st-neon') spec.shadowMode = 'neon';
+    spec.scale *= 1 + (style !== 'st-neon' || isSpotlightKey ? beat * 0.035 : 0);
   } else if (effect === 'typewriter' || effect === 'scramble') {
     if (isFuture) spec.opacity = Math.min(spec.opacity, 0.30);
     if (isOn) {
@@ -2068,6 +2101,24 @@ function getCaptionRowWordWidth(words: CaptionLayoutWord[], gap: number) {
   return words.reduce((sum, word) => sum + word.width, 0) + gap * Math.max(0, words.length - 1);
 }
 
+const COMPLETE_VERB_PHRASES = new Set(['hold on', 'hang on', 'come on', 'go on', 'log in', 'sign in', 'check in']);
+
+function captionBreakPenalty(words: CaptionLayoutWord[], split: number) {
+  const left = words[split - 1];
+  const right = words[split];
+  if (endsHeadlinePhrase(left.word) || /[,，:：]$/.test(left.word)) return 0;
+  const pause = right.start - left.start - left.duration;
+  if (pause >= 0.22) return 0;
+  const leftWord = normalizeToken(left.word);
+  const rightWord = normalizeToken(right.word);
+  const lead = words[split - 2];
+  if (lead && COMPLETE_VERB_PHRASES.has(`${normalizeToken(lead.word)} ${leftWord}`)) return 0.12;
+  if (WEAK_TRAILING_WORDS.has(leftWord) || TITLE_ABBREVIATIONS.has(left.word.toLowerCase())) return 0.9;
+  if (isNumericToken(left.word) && /^[\p{L}%]/u.test(right.word)) return 0.6;
+  if (COMPARISON_WORDS.has(rightWord)) return 0.1;
+  return 0.22;
+}
+
 export function getVisibleCaptionRow(row: CaptionLayoutRow, time: number, gap: number): CaptionLayoutRow {
   if (row.align !== 'end') return row;
   const words = row.words.filter(word => word.start <= time + 0.002);
@@ -2142,7 +2193,7 @@ export function createCaptionLayout(
   const singleLineDepth = isDepth && revealMode === 'spotlight';
   const gap = clampWordSpacing(config.wordSpacing);
   const backdrop = getCaptionContainerSpec(config.style, effect, config.accentColor).hasFullLineBackdrop;
-  const availableWidth = safeWidthEm - (backdrop ? 2 * CAPTION_LAYOUT.backdropPaddingX : 0);
+  const availableWidth = Math.max(0.1, safeWidthEm - (backdrop ? 2 * CAPTION_LAYOUT.backdropPaddingX : 0));
   const makeRow = (rowWords: CaptionLayoutWord[], rowIndex: number, headline = false, align?: CaptionLayoutRow['align']): CaptionLayoutRow => {
     const width = getCaptionRowWordWidth(rowWords, gap);
     const depth = getDepthRowAppearance(config, rowIndex);
@@ -2159,8 +2210,59 @@ export function createCaptionLayout(
     };
   };
 
+  const regularPages = new Map<number, { end: number; rows: CaptionLayoutRow[]; cost: number }>();
+  if (!headlineStack && !isDepth && pageSize > 1) {
+    for (let first = slots.length - 1; first >= 0; first--) {
+      const limit = Math.min(slots.length, first + pageSize);
+      let best: { end: number; rows: CaptionLayoutRow[]; cost: number } | undefined;
+      for (let end = first + 1; end <= limit; end++) {
+        const lastWord = slots[end - 1];
+        const nextWord = slots[end];
+        const phraseEnd = !nextWord || endsHeadlinePhrase(lastWord.word) || nextWord.start - lastWord.start - lastWord.duration > 0.45;
+        const row = makeRow(slots.slice(first, end), 0);
+        let rows = [row];
+        let widest = row.width;
+        if (widest > availableWidth && end - first > 1) {
+          let bestSplit = Infinity;
+          for (let split = first + 1; split < end; split++) {
+            const lead = makeRow(slots.slice(first, split), 0);
+            const tail = makeRow(slots.slice(split, end), 1);
+            const width = Math.max(lead.width, tail.width);
+            const overflow = Math.max(0, width - availableWidth);
+            const score = overflow * 3 + Math.abs(lead.width - tail.width) * 0.25
+              + captionBreakPenalty(slots, split) * availableWidth * 0.28;
+            if (score < bestSplit) {
+              bestSplit = score;
+              rows = [lead, tail];
+              widest = width;
+            }
+          }
+        }
+        const shrink = Math.max(0, 1 - availableWidth / widest);
+        const boundary = phraseEnd ? 0 : captionBreakPenalty(slots, end);
+        const lonelyWord = end - first === 1 ? 0.95 : 0;
+        const sizePenalty = 4 * shrink + 4 * Math.max(0, shrink - 0.18);
+        const cost = 1 + sizePenalty + boundary + lonelyWord + (rows.length - 1) * 0.14 + (regularPages.get(end)?.cost ?? 0);
+        if (!best || cost <= best.cost) best = { end, rows, cost };
+        if (phraseEnd) break;
+      }
+      if (best) regularPages.set(first, best);
+    }
+  }
+
   const pages: CaptionLayoutPage[] = [];
   for (let firstWordIndex = 0; firstWordIndex < slots.length;) {
+    const planned = regularPages.get(firstWordIndex);
+    if (planned) {
+      pages.push({
+        firstWordIndex,
+        start: firstWordIndex === 0 ? cue.start : wordStart(firstWordIndex),
+        end: wordStart(planned.end),
+        rows: planned.rows,
+      });
+      firstWordIndex = planned.end;
+      continue;
+    }
     const remaining = slots.length - firstWordIndex;
     let nextWordIndex = Math.min(slots.length, firstWordIndex + (remaining === pageSize + 1 && pageSize > 2 ? pageSize - 1 : pageSize));
     if (headlineStack) {
@@ -2237,6 +2339,8 @@ export function getPreviousCaptionPage(layout: CaptionLayout, page: CaptionLayou
   if (page.rows.length !== 1) return '';
   const index = layout.pages.indexOf(page);
   const previous = index > 0 ? layout.pages[index - 1] : previousLayout?.pages.at(-1);
+  const lastWord = previous?.rows.at(-1)?.words.at(-1);
+  if (index > 0 && lastWord && page.start - lastWord.start - lastWord.duration > 0.45) return '';
   return previous?.rows.flatMap(row => row.words.map(({ word }) => word)).join(' ') ?? '';
 }
 
