@@ -173,6 +173,7 @@
 }
 
 .cap-overlay .w {
+  position: relative;
   flex: none;
   padding: .055em .12em;
   white-space: nowrap;
@@ -185,8 +186,11 @@
   cursor: pointer;
 }
 
-.cap-overlay .w[data-ink-text] {
-  position: relative;
+.cap-word-underline {
+  position: absolute;
+  inset-inline: .12em;
+  border-radius: 1em;
+  pointer-events: none;
 }
 
 .cap-overlay .w[data-ink-text]::after {

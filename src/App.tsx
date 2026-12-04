@@ -49,7 +49,7 @@ import {
   DEFAULT_STYLE_CONFIG,
   findStylePreviewCaption,
   parseSrt,
-  prepareHeadlineCues,
+  prepareCaptionRenderCues,
   redoCaptionHistory,
   undoCaptionHistory,
   type AspectRatio,
@@ -203,8 +203,7 @@ function StudioApp() {
   const stageStyleConfig = previewShowingApplied ? styleConfig : previewStyleState?.config ?? styleConfig;
 
   const captions = captionHistory.present;
-  const renderCaptions = useMemo(() => stageStyleConfig.style === 'st-headline-stack' ? prepareHeadlineCues(captions) : captions,
-    [captions, stageStyleConfig.style]);
+  const renderCaptions = useMemo(() => prepareCaptionRenderCues(captions, stageStyleConfig), [captions, stageStyleConfig]);
   const canUndo = captionHistory.past.length > 0;
   const canRedo = captionHistory.future.length > 0;
 
@@ -237,7 +236,7 @@ function StudioApp() {
   const [trimEnd, setTrimEnd] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
-  const [editingCue, setEditingCue] = useState<CaptionCue | null>(null);
+  const [editingCue, setEditingCue] = useState<{ cue: CaptionCue; wordIndex: number } | null>(null);
 
   const draftSnapshot = useMemo<StudioDraft>(() => ({
     id: activeLocalId,
@@ -551,12 +550,12 @@ function StudioApp() {
     setCurrentTime(0);
   };
 
-  const openCaptionEditor = (cue: CaptionCue) => {
+  const openCaptionEditor = (cue: CaptionCue, wordIndex = 0) => {
     if (videoExportingRef.current) return;
     videoRef.current?.pause();
     voiceAudioRef.current?.pause();
     setIsPlaying(false);
-    setEditingCue(cue);
+    setEditingCue({ cue, wordIndex });
   };
 
   const handleTogglePlay = async () => {
@@ -997,7 +996,8 @@ function StudioApp() {
                       audioStatus={audioStatus}
                       voiceoverActive={Boolean(voiceoverEnabled && voiceoverUrl)}
                       replaceOriginalAudio={replaceOriginalAudio}
-                      editingCue={editingCue}
+                      editingCue={editingCue?.cue ?? null}
+                      editingWordIndex={editingCue?.wordIndex}
                       loadingSample={loadingSample}
                       videoExporting={videoExporting}
                       onFileSelected={handleFileSelected}
@@ -1014,9 +1014,9 @@ function StudioApp() {
                       onToggleImproveAudio={() => void handleToggleImproveAudio()}
                       onNoiseStrengthChange={handleNoiseStrengthChange}
                       onSelectCueForEdit={openCaptionEditor}
-                      onSaveEditCue={(cueId, text, keyWords) => {
+                      onSaveEditCue={(cueId, text, keyWords, wordTiming) => {
                         updateCaptions(
-                          captions.map((cue) => cue.id === cueId ? { ...cue, text, keyWords } : cue)
+                          captions.map((cue) => cue.id === cueId ? { ...cue, text, keyWords, ...(wordTiming ? { wordTiming } : {}) } : cue)
                         );
                         setEditingCue(null);
                       }}

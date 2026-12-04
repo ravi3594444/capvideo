@@ -14,6 +14,7 @@ import {
   createCaptionHistory,
   createCaptionLayout,
   createNextCue,
+  cuesToTimedTokens,
   CURATED_PRESET_PACKS,
   DEFAULT_STYLE_CONFIG,
   encodeWav16kMono,
@@ -24,6 +25,7 @@ import {
   getActiveWordIndex,
   getActiveCaptionPage,
   getCaptionWordClock,
+  getCaptionWordTimings,
   getCaptionBlockMotion,
   getCaptionEmphasis,
   getCaptionFit,
@@ -40,8 +42,10 @@ import {
   getWordVisualSpec,
   getWordVerticalPadding,
   mergeCaptionWithNext,
+  nudgeCaptionWordTiming,
   parseSrt,
   prepareHeadlineCues,
+  prepareCaptionRenderCues,
   redoCaptionHistory,
   shiftCaptions,
   snapCueStartToTime,
@@ -125,12 +129,68 @@ test('spoken emphasis uses uneven source timings after regrouping, splitting and
   assert.equal(getActiveWordIndex({ ...cue, wordTiming: undefined }, 0.85), 1);
   assert.equal(getActiveWordIndex({ ...cue, wordTiming: undefined }, 0.93), 1);
   assert.equal(getActiveWordIndex({ ...cue, text: 'Make it worthwhile' }, 0.85), 1);
+  assert.equal(getActiveWordIndex({ ...cue, text: 'Make it worthwhile' }, 0.97), 2);
   assert.equal(getActiveWordIndex(regroupCaptionsSmart([cue], '3')[0], 0.97), 2);
   const [, tail] = splitCaption(cue)!;
   assert.equal(tail.start, 0.96);
   assert.ok(Math.abs(getCaptionWordClock(tail, 1).elapsed - 0.04) < 0.001);
   const draft = parseStudioDraft(JSON.stringify({ captions: [cue] }))!;
   assert.equal(getActiveWordIndex(draft.captions[0], 0.97), 2);
+});
+
+test('caption corrections keep measured anchors and time added words within their local gaps', () => {
+  const [cue] = captionsFromWords([
+    { word: 'First', start: 0.15, end: 0.3 },
+    { word: 'really', start: 0.32, end: 0.4 },
+    { word: 'verify', start: 0.71, end: 0.95 },
+    { word: 'result', start: 1.05, end: 1.36 },
+  ]);
+  const corrected = { ...cue, text: 'First, verify the result.' };
+  const draft = parseStudioDraft(JSON.stringify({ captions: [corrected] }))!;
+  const [restored] = draft.captions;
+  assert.deepEqual(restored.wordTiming, cue.wordTiming);
+  const times = cuesToTimedTokens([restored]).map(({ text, start, end }) => [text, start.toFixed(2), end.toFixed(2)]);
+  assert.deepEqual(times, [
+    ['First,', '0.15', '0.30'],
+    ['verify', '0.71', '0.95'],
+    ['the', '0.95', '1.05'],
+    ['result.', '1.05', '1.36'],
+  ]);
+  assert.equal(getActiveWordIndex(restored, 0.64), 0);
+  assert.equal(getActiveWordIndex(restored, 0.76), 1);
+  assert.equal(getActiveWordIndex(restored, 1), 2);
+  assert.equal(getActiveWordIndex(restored, 1.1), 3);
+});
+
+test('a short misheard span is divided without moving the timing of neighboring words', () => {
+  const [cue] = captionsFromWords([
+    { word: 'Press', start: 0.1, end: 0.4 },
+    { word: 'onthe', start: 0.4, end: 0.75 },
+    { word: 'button', start: 0.75, end: 1.28 },
+  ]);
+  const corrected = { ...cue, text: 'Press on the button' };
+  const times = cuesToTimedTokens([corrected]).map(({ text, start }) => [text, start.toFixed(3)]);
+  assert.deepEqual(times, [['Press', '0.100'], ['on', '0.400'], ['the', '0.575'], ['button', '0.750']]);
+  assert.equal(getActiveWordIndex(corrected, 0.55), 1);
+  assert.equal(getActiveWordIndex(corrected, 0.61), 2);
+});
+
+test('word timing adjustments store only the chosen edge and stay inside adjacent words', () => {
+  const [cue] = captionsFromWords([
+    { word: 'Watch', start: 1, end: 1.15 },
+    { word: 'that', start: 1.3, end: 1.55 },
+    { word: 'jump', start: 1.62, end: 1.88 },
+  ]);
+  assert.equal(nudgeCaptionWordTiming(cue, 0, 'start', -0.05), undefined);
+  const adjusted = { ...cue, wordTiming: nudgeCaptionWordTiming(cue, 1, 'start', -0.05) };
+  const timing = getCaptionWordTimings(adjusted);
+  assert.deepEqual(timing[0], getCaptionWordTimings(cue)[0]);
+  assert.equal(timing[1].start.toFixed(2), '1.25');
+  assert.equal(timing[1].end.toFixed(2), '1.55');
+  assert.deepEqual(timing[2], getCaptionWordTimings(cue)[2]);
+  const restricted = { ...adjusted, wordTiming: nudgeCaptionWordTiming(adjusted, 1, 'end', 1) };
+  assert.equal(getCaptionWordTimings(restricted)[1].end.toFixed(2), '1.62');
+  assert.equal(nudgeCaptionWordTiming(restricted, 1, 'end', 0.05), undefined);
 });
 
 test('captionsFromSegments and captionsFromText split long lines cleanly', () => {
@@ -790,6 +850,52 @@ test('Headline Stack joins short cues into a phrase while keeping source times a
   assert.equal(createCaptionLayout(rendered[1], config, 20, measureCaptionTestText).pages[0].rows[0].headline, false);
   assert.equal(prepareHeadlineCues([first, { ...second, start: 1.8 }]).length, 2);
   assert.equal(prepareHeadlineCues([first, { ...second, start: 0.9 }]).length, 2);
+});
+
+test('editorial looks join a spoken phrase and keep each rendered word linked to its source cue', () => {
+  const first = { id: 'early', start: 0, end: 0.78, text: 'We learned' };
+  const next = { id: 'late', start: 0.85, end: 2, text: 'through practice.' };
+  const captions = [first, next];
+  const preset = CURATED_PRESET_PACKS.find(look => look.id === 'pack-spotlight')!;
+  const config = getCaptionPresetStyle(preset);
+  const [phrase] = prepareCaptionRenderCues(captions, config);
+  assert.equal(phrase.text, 'We learned through practice.');
+  assert.deepEqual(phrase.sourceByWord, [first, first, next, next]);
+  assert.equal(getCaptionWordClock(phrase, 0.83).index, 1);
+  assert.equal(getCaptionWordClock(phrase, 0.86).index, 2);
+  assert.strictEqual(prepareCaptionRenderCues(captions, DEFAULT_STYLE_CONFIG), captions);
+});
+
+test('editorial accents paint the strongest word on its beat, hold it, and clear during a longer pause', () => {
+  const cue = {
+    id: 'accent', start: 0, end: 4, text: 'We grew 42%. Then paused.',
+    wordTiming: [
+      { text: 'We', start: 0, end: 0.05 }, { text: 'grew', start: 0.06, end: 0.12 },
+      { text: '42%.', start: 0.15, end: 0.24 }, { text: 'Then', start: 0.61, end: 0.69 },
+      { text: 'paused.', start: 0.74, end: 0.83 },
+    ],
+  };
+  const preset = CURATED_PRESET_PACKS.find(look => look.id === 'pack-spotlight')!;
+  const config = getCaptionPresetStyle(preset);
+  const layout = createCaptionLayout(cue, config, 20, measureCaptionTestText);
+  assert.deepEqual([...layout.emphasis], [[2, 'number']]);
+  assert.ok(getActiveCaptionPage(layout, 2, 1.03));
+  assert.equal(getActiveCaptionPage(layout, 2, 1.5), undefined);
+  const spec = (time: number) => getWordVisualSpec({ ...config, word: '42%.', wordIndex: 2,
+    activeWordIndex: time < 0.6 ? 1 : 2, isSpotlightKey: true, emphasisRole: 'number', wordStartSec: 0.6,
+    wordDurationSec: 0.36, currentTimeSec: time });
+  assert.equal(spec(0.55).underline, undefined);
+  assert.equal(spec(0.55).color, '#ffffff');
+  assert.ok(spec(0.71).underline!.progress > 0 && spec(0.71).underline!.progress < 1);
+  assert.equal(spec(1.03).underline!.progress, 1);
+  assert.equal(spec(1.03).color, '#9fdbff');
+  assert.equal(spec(0.71).fontCss, spec(1.03).fontCss);
+
+  const marker = getCaptionPresetStyle(CURATED_PRESET_PACKS.find(look => look.id === 'pack-marker-mix')!);
+  const mark = getWordVisualSpec({ ...marker, word: 'wins', wordIndex: 1, activeWordIndex: 1, isSpotlightKey: true,
+    wordStartSec: 0.6, currentTimeSec: 0.55 });
+  assert.ok(mark.isHidden);
+  assert.match(mark.fontCss, /Caveat/);
 });
 
 test('Headline Stack reveals a painted word on its own timing and holds the glow through the phrase', () => {

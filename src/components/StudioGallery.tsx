@@ -1,8 +1,8 @@
 import { Button } from '@astryxdesign/core/Button';
-import { ArrowDownRight, ArrowRight, ChevronDown, ChevronLeft, ChevronRight, FileVideo, FolderOpen, Pause, Play, Plus } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDownRight, ArrowRight, ChevronDown, ChevronLeft, ChevronRight, FileVideo, FolderOpen, Pause, Play, Plus, Volume2, VolumeX } from 'lucide-react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { findActiveCaption, findPreviousCaption, getCaptionLookPreviewTime, type CaptionCue, type StyleConfig } from '../utils/captions';
+import { findActiveCaption, findPreviousCaption, getCaptionLookPreviewTime, prepareCaptionRenderCues, type CaptionCue, type StyleConfig } from '../utils/captions';
 import type { StudioDraft } from '../utils/draftStorage';
 import { DEMO_CLIPS, type DemoClip } from '../utils/sampleClip';
 import { CaptionOverlay } from './CaptionOverlay';
@@ -21,12 +21,22 @@ const categories = [
 const reduceMotionQuery = '(prefers-reduced-motion: reduce)';
 const compactGalleryQuery = '(max-width: 759px)';
 const styleSampleDuration = 2.3;
+const maxPreviewTextLength = 96;
 const earlierSample: CaptionCue = { id: 'gallery-sample-lead', start: -1.2, end: -0.09, text: 'Start with an idea.' };
 
 function makeStyleSample(template: GalleryTemplate): CaptionCue {
   const opening = galleryPreviewCues[0];
   if (!template.sampleText) return opening;
   return { id: template.id, start: opening.start, end: styleSampleDuration, text: template.sampleText };
+}
+
+function makeTextSample(text: string, clipDuration?: number): CaptionCue | null {
+  if (!text) return null;
+  const readingTime = Math.max(styleSampleDuration, text.split(' ').length * 0.33 + 0.35);
+  const end = clipDuration === undefined
+    ? readingTime
+    : clipDuration / Math.max(1, Math.round(clipDuration / readingTime));
+  return { id: 'gallery-text-preview', start: 0, end, text };
 }
 
 function useMediaMatch(query: string) {
@@ -40,15 +50,16 @@ function useMediaMatch(query: string) {
   return matches;
 }
 
-const GalleryTemplateCard = memo(function GalleryTemplateCard({ template, selected, reducedMotion, onSelect }: {
+const GalleryTemplateCard = memo(function GalleryTemplateCard({ template, selected, reducedMotion, textSample, onSelect }: {
   template: GalleryTemplate;
   selected: boolean;
   reducedMotion: boolean;
+  textSample: CaptionCue | null;
   onSelect: (template: GalleryTemplate) => void;
 }) {
   const [auditioning, setAuditioning] = useState(false);
   const [time, setTime] = useState(0);
-  const sample = useMemo(() => makeStyleSample(template), [template]);
+  const sample = useMemo(() => textSample ?? makeStyleSample(template), [template, textSample]);
   const cardStyle = useMemo<StyleConfig>(() => ({ ...template.style, position: 'pos-centre' }), [template]);
   const previewTime = useMemo(() => getCaptionLookPreviewTime(sample, cardStyle), [sample, cardStyle]);
 
@@ -81,7 +92,7 @@ const GalleryTemplateCard = memo(function GalleryTemplateCard({ template, select
       onClick={() => onSelect(template)}
     >
       <span className="gallery-template-art" aria-hidden="true">
-        <CaptionOverlay cue={sample} previousCue={cardStyle.pageLayout === 'stack' ? earlierSample : undefined}
+        <CaptionOverlay cue={sample} previousCue={!textSample && cardStyle.pageLayout === 'stack' ? earlierSample : undefined}
           currentTime={!reducedMotion && auditioning ? time : previewTime} config={cardStyle} />
       </span>
       <span className="gallery-template-info">
@@ -113,14 +124,16 @@ function GalleryClipPicker({ clip, onChange }: { clip: DemoClip; onChange: (clip
   );
 }
 
-function GalleryVideoPreview({ template, clip, reducedMotion, onUse }: {
+function GalleryVideoPreview({ template, clip, reducedMotion, previewText, onUse }: {
   template: GalleryTemplate;
   clip: DemoClip;
   reducedMotion: boolean;
+  previewText: string;
   onUse: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [sampleMode, setSampleMode] = useState(false);
+  const [audioEnabled, setAudioEnabled] = useState(false);
   const [playOverride, setPlayOverride] = useState<boolean | null>(null);
   const [pageVisible, setPageVisible] = useState(() => !document.hidden);
   const [inView, setInView] = useState(true);
@@ -131,6 +144,9 @@ function GalleryVideoPreview({ template, clip, reducedMotion, onUse }: {
   const behindSubject = template.style.style === 'st-behind-subject';
   const showSubjectMask = behindSubject && clip.subject;
   const sample = useMemo(() => makeStyleSample(template), [template]);
+  const textSample = useMemo(() => makeTextSample(previewText, clip.duration), [previewText, clip.duration]);
+  const clipCaptions = useMemo(() => prepareCaptionRenderCues(clip.captions, template.style), [clip.captions, template.style]);
+  const canHearSpeech = clip.hasAudio && !sampleMode && !textSample;
   const duration = sampleMode ? sample.end : clip.duration;
   const wantsPlayback = playOverride ?? !reducedMotion;
 
@@ -199,9 +215,10 @@ function GalleryVideoPreview({ template, clip, reducedMotion, onUse }: {
   }, [wantsPlayback, pageVisible, inView, blocked, duration, sampleMode]);
 
   const previewTime = Math.min(time, duration - 0.001);
-  const cue = sampleMode ? sample : findActiveCaption(clip.captions, previewTime);
+  const cue = sampleMode ? sample : textSample ?? findActiveCaption(clipCaptions, previewTime);
+  const captionTime = !sampleMode && textSample ? previewTime % textSample.end : previewTime;
   const previousCue = template.style.pageLayout === 'stack'
-    ? sampleMode ? earlierSample : findPreviousCaption(clip.captions, cue)
+    ? sampleMode ? earlierSample : textSample ? null : findPreviousCaption(clipCaptions, cue)
     : null;
   const showPause = wantsPlayback && !blocked;
 
@@ -210,12 +227,12 @@ function GalleryVideoPreview({ template, clip, reducedMotion, onUse }: {
       <div className="gallery-preview-frame">
         <video
           ref={videoRef}
-          muted
+          muted={!canHearSpeech || !audioEnabled}
           playsInline
           loop
           preload="auto"
           poster={reducedMotion ? undefined : clip.poster}
-          aria-label={`${clip.label} with sample captions`}
+          aria-label={`${clip.label} with ${!sampleMode && textSample ? 'your text' : 'sample captions'}`}
           onLoadedMetadata={event => {
             if (pendingSeek.current > 0) event.currentTarget.currentTime = Math.min(pendingSeek.current, event.currentTarget.duration);
           }}
@@ -223,10 +240,23 @@ function GalleryVideoPreview({ template, clip, reducedMotion, onUse }: {
         >
           <source src={clip.source} type="video/mp4" />
         </video>
-        {cue && <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={previewTime} config={template.style} backdropVideo={videoRef} subjectOutline={showSubjectMask} ariaHidden />}
+        {cue && <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={captionTime} config={template.style} backdropVideo={videoRef} subjectOutline={showSubjectMask} ariaHidden />}
         {showSubjectMask && (
           <SubjectForeground videoRef={videoRef} source={clip.source} />
         )}
+        {canHearSpeech && <button
+          type="button"
+          className="gallery-preview-play gallery-preview-audio"
+          aria-label={audioEnabled ? 'Mute sample' : 'Unmute sample'}
+          title={audioEnabled ? 'Mute sample' : 'Unmute sample'}
+          onClick={() => {
+            const video = videoRef.current;
+            if (video) video.muted = audioEnabled;
+            setAudioEnabled(!audioEnabled);
+          }}
+        >
+          {audioEnabled ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
+        </button>}
         <button
           type="button"
           className="gallery-preview-play"
@@ -274,12 +304,17 @@ function GalleryVideoPreview({ template, clip, reducedMotion, onUse }: {
               seekPreview(isSample ? getCaptionLookPreviewTime(sample, template.style) : comparisonTime.current);
             }}
           >
-            {label}
+            {!isSample && textSample ? 'Your text' : label}
           </button>
         ))}
       </div>
       <div className="gallery-preview-details">
         <p>{behindSubject && !clip.subject ? 'Previewing the title over a close-up.' : template.description}</p>
+        {clip.credit && <small className="gallery-preview-credit">
+          <a href={clip.credit.url} target="_blank" rel="noreferrer">{clip.credit.label}</a>
+          {' · '}
+          <a href={clip.credit.licenseUrl} target="_blank" rel="noreferrer">CC BY 3.0</a>
+        </small>}
         <Button
           label="Use this style"
           icon={<ArrowRight size={17} aria-hidden="true" />}
@@ -306,6 +341,11 @@ export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, o
   const [selected, setSelected] = useState(galleryTemplates[0]);
   const [clip, setClip] = useState(DEMO_CLIPS[0]);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
+  const [textInput, setTextInput] = useState('');
+  const previewText = textInput.trim().replace(/\s+/gu, ' ');
+  const cardPreviewText = useDeferredValue(previewText);
+  const textSample = useMemo(() => makeTextSample(cardPreviewText), [cardPreviewText]);
+  const textInputRef = useRef<HTMLInputElement>(null);
   const reducedMotion = useMediaMatch(reduceMotionQuery);
   const compact = useMediaMatch(compactGalleryQuery);
   const templates = category === 'all' ? galleryTemplates : galleryTemplates.filter(template => template.category === category);
@@ -321,7 +361,7 @@ export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, o
   const preview = (
     <div className="min-w-0">
       <GalleryClipPicker clip={clip} onChange={setClip} />
-      <GalleryVideoPreview key={clip.id} template={selected} clip={clip} reducedMotion={reducedMotion} onUse={applySelected} />
+      <GalleryVideoPreview key={clip.id} template={selected} clip={clip} reducedMotion={reducedMotion} previewText={previewText} onUse={applySelected} />
     </div>
   );
 
@@ -371,6 +411,23 @@ export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, o
             </div>
             <span className="gallery-style-count" aria-live="polite">{templates.length} styles</span>
           </div>
+          <div className="gallery-text-preview">
+            <label htmlFor="gallery-preview-text">Try your text</label>
+            <div className="gallery-text-preview-input">
+              <input
+                ref={textInputRef}
+                id="gallery-preview-text"
+                type="text"
+                maxLength={maxPreviewTextLength}
+                value={textInput}
+                placeholder="Type a line to compare styles"
+                aria-describedby="gallery-preview-text-help"
+                onChange={event => setTextInput(event.currentTarget.value)}
+              />
+              {textInput && <button type="button" onClick={() => { setTextInput(''); textInputRef.current?.focus(); }}>Reset</button>}
+            </div>
+            <span id="gallery-preview-text-help" className="sr-only">For comparing styles in Gallery.</span>
+          </div>
           <div className="gallery-template-grid">
             {templates.map(template => (
               <GalleryTemplateCard
@@ -378,6 +435,7 @@ export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, o
                 template={template}
                 selected={selected.id === template.id}
                 reducedMotion={reducedMotion}
+                textSample={textSample}
                 onSelect={selectTemplate}
               />
             ))}

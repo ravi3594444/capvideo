@@ -14,11 +14,12 @@ export interface DemoClip {
   duration: number;
   stillTime: number;
   subject: boolean;
+  hasAudio?: boolean;
+  credit?: { label: string; url: string; licenseUrl: string };
   captions: CaptionCue[];
 }
 
-// Authored word beats give every style the same pauses and emphasis on each
-// muted clip, independent of which style the viewer selects.
+// Keep word onsets with each sample so the same clip can audition any style.
 function cue(id: string, start: number, end: number, text: string, beats: [number, number][]): CaptionCue {
   return {
     id, start, end, text,
@@ -31,6 +32,30 @@ function cue(id: string, start: number, end: number, text: string, beats: [numbe
 }
 
 export const DEMO_CLIPS: DemoClip[] = [
+  // Word onsets from the trimmed recording, checked against the spoken transcript.
+  {
+    id: 'spoken-story',
+    label: 'Spoken story',
+    source: '/assets/gallery/spoken-story.mp4',
+    poster: '/assets/gallery/spoken-story.webp',
+    duration: 8.5,
+    stillTime: 6.71,
+    subject: true,
+    hasAudio: true,
+    credit: {
+      label: 'Wikitongues (trimmed and cropped)',
+      url: 'https://commons.wikimedia.org/wiki/File:WIKITONGUES-_Omar_Speaking_English_and_Jamaican_Patois.webm',
+      licenseUrl: 'https://creativecommons.org/licenses/by/3.0/',
+    },
+    captions: [
+      cue('story-opening', 0, 1.32, 'Like when I say it to the person', [[0.19, 0.32], [0.32, 0.46], [0.46, 0.60], [0.60, 0.78], [0.78, 0.88], [0.88, 0.96], [0.96, 1.08], [1.08, 1.32]]),
+      cue('story-understands', 1.32, 2.66, "that understands, it's like", [[1.32, 1.48], [1.48, 1.84], [1.87, 2.15], [2.16, 2.55]]),
+      cue('story-right-away', 2.66, 3.58, 'they get it right away.', [[2.66, 2.86], [2.86, 3.06], [3.06, 3.18], [3.18, 3.32], [3.32, 3.58]]),
+      cue('story-lead-in', 3.58, 5.68, "It's just like, very like,", [[3.58, 3.78], [3.78, 3.88], [3.88, 4.14], [4.14, 4.98], [5.02, 5.45]]),
+      { ...cue('story-picture', 5.68, 6.78, "I'm showing them a picture,", [[5.68, 5.91], [5.91, 6.31], [6.32, 6.56], [6.56, 6.62], [6.62, 6.78]]), keyWords: ['picture'] },
+      { ...cue('story-words', 6.78, 8.05, "but I'm using words.", [[6.78, 6.96], [6.96, 7.14], [7.14, 7.36], [7.36, 7.76]]), keyWords: ['words'] },
+    ],
+  },
   // PNW Production, Pexels License. https://www.pexels.com/video/walking-in-the-street-of-chinatown-7116244/
   {
     id: 'street-night',

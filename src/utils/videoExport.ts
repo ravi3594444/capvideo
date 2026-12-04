@@ -14,7 +14,7 @@ import {
   getVisibleCaptionRow,
   getWordVisualSpec,
   isNegativeEmphasisWord,
-  prepareHeadlineCues,
+  prepareCaptionRenderCues,
   resolveEffectiveEffect,
   resolveEffectiveReveal,
   type AspectRatio,
@@ -139,6 +139,23 @@ export async function exportBurnedInWebM(
   await loadCaptionFonts(captions, styleConfig);
   if (playbackInterrupted()) throw new Error('Video export stopped because the clip was closed or changed.');
 
+  video.pause();
+  if (Math.abs(video.currentTime - trimStart) > 0.001) video.currentTime = trimStart;
+  if (video.seeking) {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        video.removeEventListener('seeked', onSeeked);
+        reject(new Error('Could not seek to the export start.'));
+      }, 5000);
+      function onSeeked() {
+        window.clearTimeout(timeout);
+        resolve();
+      }
+      video.addEventListener('seeked', onSeeked, { once: true });
+    });
+  }
+  if (playbackInterrupted()) throw new Error('Video export stopped because the clip was closed or changed.');
+
   const maximumDimension = Math.max(width, height);
   let foreground: {
     mask: ReturnType<typeof import('./subjectMask').createSubjectMask>;
@@ -156,21 +173,6 @@ export async function exportBurnedInWebM(
       const sourceCtx = document.createElement('canvas').getContext('2d');
       if (!layerCtx || !sourceCtx) throw new Error('Could not initialize subject layer.');
       const mask = createSubjectMask();
-      video.pause();
-      video.currentTime = trimStart;
-      if (video.seeking) {
-        await new Promise<void>((resolve, reject) => {
-          const timeout = window.setTimeout(() => {
-            video.removeEventListener('seeked', onSeeked);
-            reject(new Error('Could not seek to the export start.'));
-          }, 5000);
-          function onSeeked() {
-            window.clearTimeout(timeout);
-            resolve();
-          }
-          video.addEventListener('seeked', onSeeked, { once: true });
-        });
-      }
       await mask.update(snapshotVideo(video, sourceCtx, maximumDimension));
       foreground = { mask, ctx: layerCtx, source: sourceCtx };
     } catch {
@@ -277,7 +279,7 @@ export async function exportBurnedInWebM(
   const effectiveEffect = resolveEffectiveEffect(styleConfig);
   const spotlightAuto = styleConfig.spotlightAuto ?? true;
   const headlineStack = styleConfig.style === 'st-headline-stack';
-  const renderCaptions = headlineStack ? prepareHeadlineCues(captions) : captions;
+  const renderCaptions = prepareCaptionRenderCues(captions, styleConfig);
   const pageLayout = headlineStack ? 'replace' : styleConfig.pageLayout ?? 'replace';
   const wordGap = clampWordSpacing(styleConfig.wordSpacing);
   const containerSpec = getCaptionContainerSpec(styleConfig.style, effectiveEffect, styleConfig.accentColor);
@@ -325,9 +327,9 @@ export async function exportBurnedInWebM(
       const backdropPadY = containerSpec.hasFullLineBackdrop ? fontPx * CAPTION_LAYOUT.backdropPaddingY : 0;
       const lineGap = headlineStack ? 0 : fontPx * CAPTION_LAYOUT.lineGap;
       const backdropLight = sampleBackdrop?.(video, canvas.width, canvas.height, placement.anchor, placement.origin);
-      const { index: on, elapsed: wordElapsedSec, duration: wordDurationSec, interval: wordIntervalSec } = getCaptionWordClock(cue, currentTime);
+      const { index: on, elapsed: wordElapsedSec, interval: wordIntervalSec } = getCaptionWordClock(cue, currentTime);
       const layout = getLayout(cue, fontPx);
-      const page = getActiveCaptionPage(layout, on);
+      const page = getActiveCaptionPage(layout, on, currentTime);
       const rows = page?.rows ?? [];
       const cueElapsed = Math.max(0, currentTime - (page?.start ?? cue.start));
       const cueDuration = Math.max(headlineStack ? 0.001 : 0.2, (page?.end ?? cue.end) - (page?.start ?? cue.start));
@@ -399,7 +401,7 @@ export async function exportBurnedInWebM(
             cueElapsedSec: cueElapsed,
             cueDurationSec: cueDuration,
             wordElapsedSec,
-            wordDurationSec: headlineStack ? duration : wordDurationSec,
+            wordDurationSec: duration,
             wordIntervalSec,
             wordStartSec: start,
             backdropLight,
@@ -562,7 +564,6 @@ export async function exportBurnedInWebM(
     };
     recorder.onerror = () => failExport(new Error('Recording failed in browser MediaRecorder.'));
 
-    if (!foreground) video.currentTime = trimStart;
     video
       .play()
       .then(async () => {
@@ -575,9 +576,7 @@ export async function exportBurnedInWebM(
           voiceSource.start();
         }
         recorder.start(250);
-        if (foreground) {
-          renderFrame(foreground.source.canvas, trimStart, findActiveCaption(captions, trimStart));
-        }
+        renderFrame(foreground?.source.canvas ?? video, trimStart, findActiveCaption(renderCaptions, trimStart));
         animation = requestAnimationFrame(drawFrame);
         timer = window.setInterval(() => {
           if (playbackInterrupted()) {

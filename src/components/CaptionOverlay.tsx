@@ -18,7 +18,7 @@ import {
   type CaptionCue,
   type StyleConfig,
 } from '../utils/captions';
-import { CAPTION_DEPTH_OUTLINE, CAPTION_DIFFERENCE_OUTLINE, captionInkFillCss, captionShadowCss, captionWipeCss, getCaptionWordPaint } from '../utils/captionPaint';
+import { CAPTION_DEPTH_OUTLINE, CAPTION_DIFFERENCE_OUTLINE, CAPTION_UNDERLINE, captionInkFillCss, captionShadowCss, captionWipeCss, getCaptionWordPaint } from '../utils/captionPaint';
 import { usesContextEmphasis } from '../utils/contextLooks';
 import { createHeadlineBackdropSampler, HEADLINE_WORD_PADDING } from '../utils/headlineStack';
 
@@ -80,7 +80,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
   }, [config, cue, previousCue, safeWidthEm, measureContext, metrics.fontRevision]);
 
   const clock = getCaptionWordClock(cue, currentTime);
-  const page = layout && getActiveCaptionPage(layout.current, clock.index);
+  const page = layout && getActiveCaptionPage(layout.current, clock.index, currentTime);
   const placement = getCaptionPlacement(config);
   const headlineStack = config.style === 'st-headline-stack';
   const [backdropLight, setBackdropLight] = useState(0);
@@ -170,7 +170,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                     cueElapsedSec: Math.max(0, currentTime - page.start),
                     cueDurationSec: Math.max(headlineStack ? 0.001 : 0.2, page.end - page.start),
                     wordElapsedSec: clock.elapsed,
-                    wordDurationSec: headlineStack ? duration : clock.duration,
+                    wordDurationSec: duration,
                     wordIntervalSec: clock.interval,
                     wordStartSec: start,
                     backdropLight,
@@ -186,6 +186,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                   const shadowList = [...shadows].reverse().map(captionShadowCss);
                   const maskImage = spec.wipe === undefined ? undefined : captionWipeCss(spec.wipe);
                   const inkFill = outlineOnly ? undefined : spec.inkFill;
+                  const underline = outlineOnly ? undefined : spec.underline;
 
                   return (
                     <span key={`${cue.id}_${index}`} className="cap-word-slot" style={{ width: `${width}em` }}>
@@ -217,9 +218,16 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                             paintOrder: stroke ? 'stroke fill' : undefined,
                           } as CSSProperties}
                           className={`w border-0 ${index === clock.index ? 'on' : ''}`}
-                          data-emphasis={!outlineOnly && contextual && spec.isSpotlightKey ? layout.current.emphasis.get(index) : undefined}
+                          data-emphasis={!outlineOnly && (contextual || underline) && spec.isSpotlightKey ? layout.current.emphasis.get(index) : undefined}
                         >
                           {spec.displayText}
+                          {underline && <span aria-hidden="true" className="cap-word-underline" style={{
+                            top: `calc(50% + ${CAPTION_UNDERLINE.offsetEm}em)`,
+                            height: `${CAPTION_UNDERLINE.heightEm}em`,
+                            backgroundColor: underline.color,
+                            boxShadow: `0 0 .09em ${CAPTION_UNDERLINE.shadow}`,
+                            clipPath: `inset(-.15em ${100 * (1 - underline.progress)}% -.15em -.15em round .08em)`,
+                          }} />}
                         </Word>
                       )}
                     </span>

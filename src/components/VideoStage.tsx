@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Camera, Eye, FolderOpen, Mic2, PencilLine, Play, Plus, Settings2, Sparkles, Upload, Volume2 } from 'lucide-react';
+import { Camera, ChevronDown, Eye, FolderOpen, Mic2, Minus, PencilLine, Play, Plus, Settings2, Sparkles, Upload, Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -25,13 +25,16 @@ import {
   findStylePreviewCaption,
   formatSec,
   getCaptionLookPreviewTime,
+  getCaptionWordTimings,
   isWordSpotlightKey,
+  nudgeCaptionWordTiming,
   STYLE_PREVIEW_SAMPLE,
   toggleCueKeyWord,
   type AspectRatio,
   type CaptionCue,
   type CaptionRenderCue,
   type StyleConfig,
+  type WordTokenTimed,
 } from '../utils/captions';
 import { CaptionOverlay } from './CaptionOverlay';
 import { SubjectForeground } from './SubjectForeground';
@@ -141,12 +144,72 @@ function VideoCaptionOverlay({ videoRef, videoUrl, renderCaptions, styleConfig, 
         config={styleConfig}
         backdropVideo={videoRef}
         subjectOutline
-        onEdit={previewCue || cue === STYLE_PREVIEW_SAMPLE ? undefined : (index) => onSelectCueForEdit(cue.sourceByWord?.[index] ?? cue)}
+        onEdit={previewCue || cue === STYLE_PREVIEW_SAMPLE ? undefined : (index) => {
+          const source = cue.sourceByWord?.[index];
+          onSelectCueForEdit(source ?? cue, source ? index - cue.sourceByWord!.indexOf(source) : index);
+        }}
       />
       {previewCue && <span className="pointer-events-none absolute right-2 top-2 z-[2] rounded-md border border-white/15 bg-black/80 px-2 py-1 text-[11px] font-semibold text-white">
         {showAppliedPreview ? 'Applied style' : previewCue === STYLE_PREVIEW_SAMPLE ? 'Sample caption' : 'Style preview'}
       </span>}
     </>
+  );
+}
+
+const WORD_NUDGE_SECONDS = 0.05;
+
+function CaptionWordTimingControls({ cue, wordIndex, onSelectWord, onAdjust }: {
+  cue: CaptionCue;
+  wordIndex: number;
+  onSelectWord: (index: number) => void;
+  onAdjust: (timing: WordTokenTimed[]) => void;
+}) {
+  const words = getCaptionWordTimings(cue);
+  const selected = Math.min(wordIndex, words.length - 1);
+  const word = words[selected];
+  if (!word) return null;
+
+  return (
+    <details className="group/timing rounded-lg border border-border px-3 py-2">
+      <summary className="flex cursor-pointer list-none items-center justify-between rounded text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
+        Word timing
+        <ChevronDown className="size-3.5 text-muted-foreground transition-transform group-open/timing:rotate-180" aria-hidden="true" />
+      </summary>
+      <div className="mt-3 grid gap-2.5">
+        <Label htmlFor="caption-timing-word">Word</Label>
+        <select
+          id="caption-timing-word"
+          value={selected}
+          onChange={(event) => onSelectWord(Number(event.target.value))}
+          className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground"
+        >
+          {words.map(({ text }, i) => <option key={i} value={i}>{i + 1}. {text}</option>)}
+        </select>
+        <div className="grid grid-cols-2 gap-2">
+          {(['start', 'end'] as const).map((edge) => {
+            const label = edge === 'start' ? 'Start' : 'End';
+            const earlier = nudgeCaptionWordTiming(cue, selected, edge, -WORD_NUDGE_SECONDS);
+            const later = nudgeCaptionWordTiming(cue, selected, edge, WORD_NUDGE_SECONDS);
+            return (
+              <div key={edge} role="group" aria-label={`${label} time`} className="grid gap-1.5">
+                <span className="text-xs text-muted-foreground">{label}</span>
+                <div className="flex items-center justify-between gap-1">
+                  <Button type="button" size="icon-sm" variant="outline" disabled={!earlier}
+                    aria-label={`Move ${edge} earlier by 0.05 seconds`} onClick={() => earlier && onAdjust(earlier)}>
+                    <Minus className="size-3.5" aria-hidden="true" />
+                  </Button>
+                  <output aria-label={`${label} time in seconds`} className="font-mono text-xs tabular-nums">{word[edge].toFixed(2)}s</output>
+                  <Button type="button" size="icon-sm" variant="outline" disabled={!later}
+                    aria-label={`Move ${edge} later by 0.05 seconds`} onClick={() => later && onAdjust(later)}>
+                    <Plus className="size-3.5" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </details>
   );
 }
 
@@ -174,6 +237,7 @@ interface VideoStageProps {
   voiceoverActive: boolean;
   replaceOriginalAudio: boolean;
   editingCue: CaptionCue | null;
+  editingWordIndex?: number;
   loadingSample: boolean;
   videoExporting: boolean;
   draftToResume?: { title: string; onResume: () => void };
@@ -186,8 +250,8 @@ interface VideoStageProps {
   onTrimChange: (which: 'start' | 'end', value: number) => void;
   onToggleImproveAudio: () => void;
   onNoiseStrengthChange: (strength: NoiseCleanStrength) => void;
-  onSelectCueForEdit: (cue: CaptionCue) => void;
-  onSaveEditCue: (cueId: string, nextText: string, keyWords?: string[]) => void;
+  onSelectCueForEdit: (cue: CaptionCue, wordIndex?: number) => void;
+  onSaveEditCue: (cueId: string, nextText: string, keyWords?: string[], wordTiming?: WordTokenTimed[]) => void;
   onCancelEditCue: () => void;
   onLoadedMetadata: () => void;
   onTimeUpdate: () => void;
@@ -220,6 +284,7 @@ export function VideoStage({
   voiceoverActive,
   replaceOriginalAudio,
   editingCue,
+  editingWordIndex = 0,
   loadingSample,
   videoExporting,
   draftToResume,
@@ -243,6 +308,8 @@ export function VideoStage({
 }: VideoStageProps) {
   const [draftText, setDraftText] = useState('');
   const [draftKeyWords, setDraftKeyWords] = useState<string[] | undefined>();
+  const [draftWordTiming, setDraftWordTiming] = useState<WordTokenTimed[] | undefined>();
+  const [timingWordIndex, setTimingWordIndex] = useState(0);
   const [lastEditingId, setLastEditingId] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [showSafeGuides, setShowSafeGuides] = useState(false);
@@ -254,6 +321,8 @@ export function VideoStage({
     setLastEditingId(editingCue.id);
     setDraftText(editingCue.text);
     setDraftKeyWords(editingCue.keyWords);
+    setDraftWordTiming(undefined);
+    setTimingWordIndex(editingWordIndex);
   } else if (!editingCue && lastEditingId !== null) {
     setLastEditingId(null);
   }
@@ -297,9 +366,9 @@ export function VideoStage({
   };
 
   const editingWords = editingCue ? draftText.trim().split(/\s+/).filter(Boolean) : [];
-  const draftCue = editingCue ? { ...editingCue, text: draftText, keyWords: draftKeyWords } : null;
+  const draftCue = editingCue ? { ...editingCue, text: draftText, keyWords: draftKeyWords, wordTiming: draftWordTiming ?? editingCue.wordTiming } : null;
   const saveDraft = () => {
-    if (draftCue && draftText.trim()) onSaveEditCue(draftCue.id, draftText.trim(), draftKeyWords);
+    if (draftCue && draftText.trim()) onSaveEditCue(draftCue.id, draftText.trim(), draftKeyWords, draftWordTiming);
   };
 
   return (
@@ -593,11 +662,18 @@ export function VideoStage({
                               <Popover.Title className="editor-clip-settings-heading">Sample videos</Popover.Title>
                               <div className="grid gap-1">
                                 {DEMO_CLIPS.map((clip) => (
-                                  <Popover.Close key={clip.id} onClick={() => onLoadSampleClip(clip)}
-                                    className="flex items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">
-                                    <img src={clip.poster} alt="" width={29} height={38} className="h-[38px] w-[29px] rounded object-cover" />
-                                    <span>{clip.label}</span>
-                                  </Popover.Close>
+                                  <div key={clip.id}>
+                                    <Popover.Close onClick={() => onLoadSampleClip(clip)}
+                                      className="flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">
+                                      <img src={clip.poster} alt="" width={29} height={38} className="h-[38px] w-[29px] rounded object-cover" />
+                                      <span>{clip.label}</span>
+                                    </Popover.Close>
+                                    {clip.credit && <div className="px-2 pb-1 text-[11px] text-muted-foreground">
+                                      <a href={clip.credit.url} target="_blank" rel="noreferrer" className="underline">{clip.credit.label}</a>
+                                      {' · '}
+                                      <a href={clip.credit.licenseUrl} target="_blank" rel="noreferrer" className="underline">CC BY 3.0</a>
+                                    </div>}
+                                  </div>
                                 ))}
                               </div>
                             </Popover.Popup>
@@ -693,7 +769,7 @@ export function VideoStage({
           if (!open) onCancelEditCue();
         }}
       >
-        <DialogContent>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="font-display">Edit caption</DialogTitle>
             <DialogDescription className="font-mono text-xs tabular-nums">
@@ -744,6 +820,10 @@ export function VideoStage({
                   })}
                 </div>
               </div>
+            )}
+            {draftCue && editingWords.length > 0 && (
+              <CaptionWordTimingControls cue={draftCue} wordIndex={timingWordIndex}
+                onSelectWord={setTimingWordIndex} onAdjust={setDraftWordTiming} />
             )}
           </div>
           <DialogFooter>

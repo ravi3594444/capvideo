@@ -547,7 +547,7 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   {
     id: 'pack-spotlight',
     label: 'Spotlight Serif',
-    subtitle: 'Colored key words with a serif accent',
+    subtitle: 'A warm serif accent with a hand-drawn underline on the spoken beat',
     intent: 'expressive',
     sampleText: 'Find the detail.',
     apply: {
@@ -558,7 +558,7 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
       wordsPerPage: '4',
       spotlightAuto: true,
       blendMode: 'normal',
-      accentColor: '#22d3ee',
+      accentColor: '#ffc592',
       fontSize: 24,
     },
   },
@@ -709,10 +709,10 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   {
     id: 'pack-marker-mix',
     label: 'Marker Notes',
-    subtitle: 'Handwritten type with two-tone emphasis',
+    subtitle: 'Clean spoken words build into a handwritten accent',
     intent: 'expressive',
-    sampleText: 'Make a mark.',
-    apply: { position: 'pos-third', style: 'st-kinetic-mix', fontFamily: 'manrope', revealMode: 'flash', effect: 'wave', fontSize: 26, wordSpacing: 0.19, accentColor: '#d7fb7d' },
+    sampleText: 'Small wins add up.',
+    apply: { position: 'pos-third', style: 'st-kinetic-mix', fontFamily: 'manrope', revealMode: 'build', effect: 'wave', fontSize: 26, wordSpacing: 0.19, accentColor: '#cfeb8d' },
   },
   {
     id: 'pack-dispatch',
@@ -797,6 +797,12 @@ export function resolveEffectiveEffect(config: StyleConfig): EntranceEffect {
   }
   if (config.effect) return config.effect;
   return CAPTION_STYLE_CATALOG.find((s) => s.id === config.style)?.defaultEffect ?? 'scaleUp';
+}
+
+function getEditorialTreatment(style: CaptionStyle, effect: EntranceEffect, reveal: RevealMode) {
+  if (style === 'st-font-switch' && effect === 'fadeIn' && reveal === 'spotlight') return 'underline';
+  if (style === 'st-kinetic-mix' && effect === 'wave') return 'marker';
+  return null;
 }
 
 export interface CaptionContainerSpec {
@@ -975,6 +981,12 @@ export function getCaptionEmphasis(cue: Pick<CaptionCue, 'text' | 'keyWords'>, s
   return getExplicitCaptionEmphasis(cue, words) ?? (spotlightAuto ? suggestCaptionEmphasis(cue.text, words) : []);
 }
 
+function strongestEditorialEmphasis(picks: CaptionEmphasis[]) {
+  const priority: Record<EmphasisRole, number> = { number: 4, caution: 3, positive: 2, key: 1 };
+  return picks.reduce<CaptionEmphasis | undefined>((best, pick) =>
+    !best || priority[pick.role] > priority[best.role] ? pick : best, undefined);
+}
+
 export function getCaptionSpotlightWords(cue: Pick<CaptionCue, 'text' | 'keyWords'>, spotlightAuto = true): string[] {
   const words = getCaptionWords(cue.text);
   return [...new Set(getCaptionEmphasis(cue, spotlightAuto, words).map(({ index }) => normalizeToken(words[index])))];
@@ -1022,14 +1034,17 @@ export function getCaptionLookPreviewTime(cue: CaptionCue, config: StyleConfig):
   const words = getCaptionWords(cue.text);
   if (!words.length) return cue.start;
   const reveal = resolveEffectiveReveal(config);
-  const key = getCaptionEmphasis(cue, config.spotlightAuto ?? true, words)[0]?.index;
-  const index = reveal === 'build'
+  const picks = getCaptionEmphasis(cue, config.spotlightAuto ?? true, words);
+  const editorial = getEditorialTreatment(config.style, resolveEffectiveEffect(config), reveal);
+  const key = (editorial ? strongestEditorialEmphasis(picks) : picks[0])?.index;
+  const index = editorial && key !== undefined ? key : reveal === 'build'
     ? Math.min(words.length, Number(config.wordsPerPage) || 4) - 1
     : key ?? Math.min(words.length - 1, 1);
   const times = cueToTimedTokens(cue, words);
   const start = times[index].start;
   const until = times[index + 1]?.start ?? cue.end;
-  return Math.max(cue.start, Math.min(cue.end - 0.001, start + (until - start) * 0.76));
+  const visibleEnd = editorial ? Math.min(until, times[index].end + 0.20) : until;
+  return Math.max(cue.start, Math.min(cue.end - 0.001, start + (visibleEnd - start) * 0.76));
 }
 
 // =====================================================================
@@ -1075,13 +1090,112 @@ export interface WordTokenTimed {
   end: number;
 }
 
+function matchCaptionWords(source: string[], words: string[]): [number, number][] {
+  const matches: [number, number][] = [];
+  let prefix = 0;
+  while (prefix < Math.min(source.length, words.length) && source[prefix] === words[prefix]) {
+    matches.push([prefix, prefix]);
+    prefix++;
+  }
+
+  let sourceEnd = source.length;
+  let wordsEnd = words.length;
+  while (sourceEnd > prefix && wordsEnd > prefix && source[sourceEnd - 1] === words[wordsEnd - 1]) {
+    sourceEnd--;
+    wordsEnd--;
+  }
+
+  // Word-by-word edits usually leave only a short gap between matching ends.
+  // Keep those anchors even if a long pasted paragraph makes full alignment costly.
+  const sourceLength = sourceEnd - prefix;
+  const wordLength = wordsEnd - prefix;
+  if (sourceLength > 0 && wordLength > 0 && sourceLength * wordLength <= 100_000) {
+    const stride = wordLength + 1;
+    const counts = new Uint16Array((sourceLength + 1) * stride);
+    for (let i = sourceLength - 1; i >= 0; i--) {
+      for (let j = wordLength - 1; j >= 0; j--) {
+        const cell = i * stride + j;
+        counts[cell] = source[prefix + i] === words[prefix + j]
+          ? 1 + counts[cell + stride + 1]
+          : Math.max(counts[cell + stride], counts[cell + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < sourceLength && j < wordLength) {
+      const cell = i * stride + j;
+      if (source[prefix + i] === words[prefix + j]) {
+        matches.push([prefix + i, prefix + j]);
+        i++;
+        j++;
+      } else if (counts[cell + stride] >= counts[cell + 1]) {
+        i++;
+      } else {
+        j++;
+      }
+    }
+  }
+
+  for (let i = 0; sourceEnd + i < source.length; i++) matches.push([sourceEnd + i, wordsEnd + i]);
+  return matches;
+}
+
+function alignEditedCaptionTiming(stored: WordTokenTimed[], words: string[]): WordTokenTimed[] {
+  const matches = matchCaptionWords(stored.map(({ text }) => normalizeToken(text)), words.map(normalizeToken));
+  const result: WordTokenTimed[] = [];
+  let previousSource = -1;
+  let previousWord = -1;
+  for (const [sourceIndex, wordIndex] of [...matches, [stored.length, words.length]]) {
+    const replaced = sourceIndex - previousSource - 1;
+    const written = wordIndex - previousWord - 1;
+    if (written > 0) {
+      if (replaced === written) {
+        for (let i = 1; i <= written; i++) {
+          result.push({ ...stored[previousSource + i], text: words[previousWord + i] });
+        }
+      } else {
+        const previous = stored[previousSource];
+        const next = stored[sourceIndex];
+        let start = replaced > 0 ? stored[previousSource + 1].start : previous?.end ?? 0;
+        const end = next?.start ?? 1;
+        // An inserted word between touching source timings can share the preceding word's tail.
+        if (start >= end && previous) start = previous.start + Math.max(0, end - previous.start) * 0.75;
+        const span = Math.max(0, (replaced > 0 ? Math.min(end, stored[sourceIndex - 1].end) : end) - start);
+        for (let i = 0; i < written; i++) {
+          result.push({ text: words[previousWord + i + 1], start: start + span * i / written, end: start + span * (i + 1) / written });
+        }
+      }
+    }
+    if (sourceIndex < stored.length) result.push({ ...stored[sourceIndex], text: words[wordIndex] });
+    previousSource = sourceIndex;
+    previousWord = wordIndex;
+  }
+  return result;
+}
+
+const timedWordCache = new WeakMap<CaptionCue, {
+  text: string;
+  stored: WordTokenTimed[];
+  aligned: WordTokenTimed[];
+}>();
+
 function getTimedCaptionWords(cue: CaptionCue, words: string[]): WordTokenTimed[] | undefined {
   const stored = cue.wordTiming;
-  if (!stored || stored.length !== words.length || !stored.every((word, i) =>
-    normalizeToken(word.text) === normalizeToken(words[i]))) return undefined;
+  if (!stored?.length || !words.length) return undefined;
+
+  const text = words.join(' ');
+  const cached = timedWordCache.get(cue);
+  let aligned: WordTokenTimed[];
+  if (cached && cached.text === text && cached.stored === stored) {
+    aligned = cached.aligned;
+  } else {
+    const exact = stored.length === words.length && stored.every((word, i) => normalizeToken(word.text) === normalizeToken(words[i]));
+    aligned = exact ? stored : alignEditedCaptionTiming(stored, words);
+    timedWordCache.set(cue, { text, stored, aligned });
+  }
 
   const duration = cue.end - cue.start;
-  return stored.map((word, i) => ({
+  return aligned.map((word, i) => ({
     text: words[i],
     start: cue.start + word.start * duration,
     end: cue.start + word.end * duration,
@@ -1111,11 +1225,43 @@ export function cuesToTimedTokens(cues: CaptionCue[]): WordTokenTimed[] {
   return cues.slice().sort((a, b) => a.start - b.start).flatMap(cue => cueToTimedTokens(cue));
 }
 
+export function getCaptionWordTimings(cue: CaptionCue): WordTokenTimed[] {
+  const words = getCaptionWords(cue.text);
+  const step = (cue.end - cue.start) / Math.max(1, words.length);
+  return getTimedCaptionWords(cue, words) ?? words.map((text, i) => ({
+    text,
+    start: cue.start + i * step,
+    end: i + 1 === words.length ? cue.end : cue.start + (i + 1) * step,
+  }));
+}
+
+export function nudgeCaptionWordTiming(
+  cue: CaptionCue,
+  index: number,
+  edge: 'start' | 'end',
+  seconds: number,
+): WordTokenTimed[] | undefined {
+  if (!Number.isFinite(seconds) || cue.end <= cue.start) return undefined;
+  const timed = getCaptionWordTimings(cue);
+  const word = timed[index];
+  if (!word) return undefined;
+
+  const minimumDuration = Math.min(0.02, word.end - word.start);
+  // Allow an existing overlap to be reduced while keeping the other words fixed.
+  const first = edge === 'start' ? Math.min(word.start, timed[index - 1]?.end ?? cue.start) : word.start + minimumDuration;
+  const last = edge === 'end' ? Math.max(word.end, timed[index + 1]?.start ?? cue.end) : word.end - minimumDuration;
+  const time = Math.min(cue.end, last, Math.max(cue.start, first, word[edge] + seconds));
+  if (Math.abs(time - word[edge]) < 0.000001) return undefined;
+
+  timed[index] = { ...word, [edge]: time };
+  return attachWordTiming(cue, timed).wordTiming;
+}
+
 function endsHeadlinePhrase(word: string) {
   return /[.!?;…。！？।][\p{Pe}\p{Pf}"']*$/u.test(word) && !TITLE_ABBREVIATIONS.has(word.toLowerCase());
 }
 
-export function prepareHeadlineCues(captions: CaptionCue[]): CaptionRenderCue[] {
+function prepareTimedPhrases(captions: CaptionCue[], maxPause: number, maxDuration: number, maxWords: number): CaptionRenderCue[] {
   const phrases: { cues: CaptionCue[]; tokens: WordTokenTimed[]; picks: CaptionEmphasis[]; hasExplicitPicks: boolean }[] = [];
   for (const cue of captions.slice().sort((a, b) => a.start - b.start)) {
     const words = getCaptionWords(cue.text);
@@ -1127,9 +1273,9 @@ export function prepareHeadlineCues(captions: CaptionCue[]): CaptionRenderCue[] 
     const joins = previous && previousCue && previousWord && tokens.length > 0
       && !endsHeadlinePhrase(previousWord.text)
       && cue.start >= previousCue.end
-      && tokens[0].start - previousWord.end <= HEADLINE_PAUSE_SECONDS
-      && cue.end - previous.cues[0].start <= 4.5
-      && previous.tokens.length + tokens.length <= HEADLINE_PHRASE_WORDS;
+      && tokens[0].start - previousWord.end <= maxPause
+      && cue.end - previous.cues[0].start <= maxDuration
+      && previous.tokens.length + tokens.length <= maxWords;
 
     if (!previous || !joins) {
       phrases.push({ cues: [cue], tokens, picks: picks ?? [], hasExplicitPicks: picks !== undefined });
@@ -1156,6 +1302,16 @@ export function prepareHeadlineCues(captions: CaptionCue[]): CaptionRenderCue[] 
       sourceByWord: cues.flatMap(cue => getCaptionWords(cue.text).map(() => cue)),
     };
   });
+}
+
+export function prepareHeadlineCues(captions: CaptionCue[]): CaptionRenderCue[] {
+  return prepareTimedPhrases(captions, HEADLINE_PAUSE_SECONDS, 4.5, HEADLINE_PHRASE_WORDS);
+}
+
+export function prepareCaptionRenderCues(captions: CaptionCue[], config: StyleConfig): CaptionRenderCue[] {
+  if (config.style === 'st-headline-stack') return prepareHeadlineCues(captions);
+  const treatment = getEditorialTreatment(config.style, resolveEffectiveEffect(config), resolveEffectiveReveal(config));
+  return treatment ? prepareTimedPhrases(captions, 0.22, 3.6, 6) : captions;
 }
 
 type WordWithEmphasis = WordTokenTimed & { emphasis?: EmphasisRole | null };
@@ -1289,6 +1445,7 @@ export interface WordVisualSpec {
   outlineWidthEm?: number;
   glow?: { strength: number; spread: number };
   inkFill?: { color: string; progress: number };
+  underline?: { color: string; progress: number };
   wipe?: number;
   borderRadiusEm?: number;
 }
@@ -1403,6 +1560,37 @@ export function getWordVisualSpec(opts: {
       wipe: isHeadlineWord && effect === 'maskSlide' && progress < 1 ? progress : undefined,
       isHidden: elapsed < -0.002,
       isSpotlightKey: isHeadlineWord,
+    };
+  }
+
+  const editorial = getEditorialTreatment(style, effect, effectiveReveal);
+  if (editorial) {
+    const handwritten = editorial === 'marker';
+    const sweepTime = Math.max(0.025, Math.min(0.26, wordDurationSec * 0.75, wordInterval * 0.86));
+    const progress = Math.max(0, Math.min(1, wordTime / sweepTime));
+    const paint = isPast ? 1 : progress * progress * (3 - 2 * progress);
+    const marked = isSpotlightKey && paint > 0;
+    const entrance = Math.max(0, Math.min(1, wordTime / 0.105));
+    const appearsWithSpeech = effectiveReveal === 'build' || effectiveReveal === 'pop';
+    const fullyPainted = marked && paint >= 1;
+    return {
+      displayText: word,
+      fontCss: !isSpotlightKey ? baseFont : handwritten ? '"Caveat", "Playfair Display", Georgia, cursive' : serifFont,
+      fontWeight: isSpotlightKey || handwritten ? 700 : 650,
+      fontStyle: isSpotlightKey && !handwritten ? 'italic' : 'normal',
+      color: fullyPainted ? semanticInk : '#ffffff',
+      backgroundColor: null,
+      opacity: appearsWithSpeech ? 0.66 + 0.34 * entrance : 1,
+      scale: handwritten && isSpotlightKey ? 1.34 : 1,
+      translateYEm: appearsWithSpeech ? 0.12 * (1 - entrance) ** 2 : 0,
+      rotateDeg: handwritten && isSpotlightKey ? -3 : 0,
+      shadowMode: 'soft',
+      outlineColor: '#191419',
+      outlineWidthEm: handwritten && isSpotlightKey ? 0.032 : 0.045,
+      inkFill: marked && !fullyPainted ? { color: semanticInk, progress: paint } : undefined,
+      underline: editorial === 'underline' && marked ? { color: semanticInk, progress: paint } : undefined,
+      isHidden: effectiveReveal === 'pop' ? !isOn : effectiveReveal === 'build' && wordTime < -0.002,
+      isSpotlightKey,
     };
   }
 
@@ -1717,13 +1905,6 @@ export function getWordVisualSpec(opts: {
     spec.backgroundColor = isOn ? accentColor : null;
     spec.borderRadiusEm = 0.14;
     spec.shadowMode = 'none';
-  } else if (style === 'st-kinetic-mix' && effect === 'wave') {
-    spec.displayText = word;
-    spec.fontCss = '"Caveat", "Playfair Display", Georgia, cursive';
-    spec.fontWeight = 700;
-    spec.fontStyle = 'normal';
-    spec.color = isSpotlightKey ? accentColor : '#ffe9d9';
-    spec.scale = isOn ? 1.1 : 1;
   } else if (style === 'st-highlight' && spec.backgroundColor !== null) {
     const usesKeywordTag = effect === 'fadeIn' || effect === 'maskSlide';
     if (usesKeywordTag && !isSpotlightKey) {
@@ -2088,6 +2269,7 @@ interface CaptionLayoutPage {
   firstWordIndex: number;
   start: number;
   end: number;
+  speechWindow?: { start: number; end: number };
   rows: CaptionLayoutRow[];
 }
 
@@ -2138,9 +2320,13 @@ export function createCaptionLayout(
   const effect = resolveEffectiveEffect(config);
   const spotlightAuto = config.spotlightAuto ?? true;
   const headlineStack = config.style === 'st-headline-stack';
+  const editorial = getEditorialTreatment(config.style, effect, revealMode);
   const explicit = headlineStack ? getExplicitCaptionEmphasis(cue, words) : undefined;
   const picks = headlineStack ? explicit ?? [] : getCaptionEmphasis(cue, spotlightAuto, words);
-  const emphasis = new Map(picks.map(({ index, role }) => [index, role]));
+  const emphasis = new Map<number, EmphasisRole>();
+  const featured = editorial ? strongestEditorialEmphasis(picks) : undefined;
+  if (featured) emphasis.set(featured.index, featured.role);
+  else for (const { index, role } of picks) emphasis.set(index, role);
   const headlineIndex = getCaptionHeadlineIndex(cue, words, config.style, effect, spotlightAuto);
   const timed = getTimedCaptionWords(cue, words);
   const duration = Math.max(0.1, cue.end - cue.start);
@@ -2188,7 +2374,7 @@ export function createCaptionLayout(
   };
   const slots = words.map((word, index) => makeSlot(word, index, index === headlineIndex));
 
-  const pageSize = revealMode === 'pop' ? 1 : Number(config.wordsPerPage) || 4;
+  const pageSize = revealMode === 'pop' ? 1 : Number(config.wordsPerPage) || (editorial ? 6 : 4);
   const isDepth = config.style === 'st-behind-subject';
   const singleLineDepth = isDepth && revealMode === 'spotlight';
   const gap = clampWordSpacing(config.wordSpacing);
@@ -2251,15 +2437,20 @@ export function createCaptionLayout(
   }
 
   const pages: CaptionLayoutPage[] = [];
+  const addPage = (first: number, end: number, rows: CaptionLayoutRow[]) => {
+    const firstStart = wordStart(first);
+    const until = wordStart(end);
+    const last = slots[end - 1];
+    const speechWindow = editorial && timed ? {
+      start: firstStart,
+      end: Math.min(until, last.start + last.duration + 0.24),
+    } : undefined;
+    pages.push({ firstWordIndex: first, start: first === 0 ? cue.start : firstStart, end: until, speechWindow, rows });
+  };
   for (let firstWordIndex = 0; firstWordIndex < slots.length;) {
     const planned = regularPages.get(firstWordIndex);
     if (planned) {
-      pages.push({
-        firstWordIndex,
-        start: firstWordIndex === 0 ? cue.start : wordStart(firstWordIndex),
-        end: wordStart(planned.end),
-        rows: planned.rows,
-      });
+      addPage(firstWordIndex, planned.end, planned.rows);
       firstWordIndex = planned.end;
       continue;
     }
@@ -2314,7 +2505,7 @@ export function createCaptionLayout(
         }
       }
     }
-    pages.push({ firstWordIndex, start: firstWordIndex === 0 ? cue.start : wordStart(firstWordIndex), end: wordStart(nextWordIndex), rows });
+    addPage(firstWordIndex, nextWordIndex, rows);
     firstWordIndex = nextWordIndex;
   }
   return { pages, headlineIndex, emphasis };
@@ -2328,9 +2519,12 @@ function pickHeadlineWord(words: CaptionLayoutWord[]) {
   return selected ? words[selected.index] : undefined;
 }
 
-export function getActiveCaptionPage(layout: CaptionLayout, activeWordIndex: number): CaptionLayoutPage | undefined {
+export function getActiveCaptionPage(layout: CaptionLayout, activeWordIndex: number, time?: number): CaptionLayoutPage | undefined {
   for (let i = layout.pages.length - 1; i >= 0; i--) {
-    if (layout.pages[i].firstWordIndex <= activeWordIndex) return layout.pages[i];
+    const page = layout.pages[i];
+    if (page.firstWordIndex > activeWordIndex) continue;
+    if (page.speechWindow && time !== undefined && (time < page.speechWindow.start || time >= page.speechWindow.end)) return undefined;
+    return page;
   }
   return undefined;
 }

@@ -12,6 +12,12 @@ interface CaptionStroke {
   widthEm: number;
 }
 
+interface CaptionWordPaint {
+  stroke?: CaptionStroke;
+  shadows: readonly CaptionShadow[];
+  underline?: WordVisualSpec['underline'];
+}
+
 export const CAPTION_DEPTH_OUTLINE = {
   stroke: { color: '#ffffffe6', widthEm: 0.042 },
   shadows: [{ color: '#000c', offsetYEm: 0.035, blurEm: 0.05 }],
@@ -21,6 +27,8 @@ export const CAPTION_DIFFERENCE_OUTLINE = {
   stroke: { color: '#09090b', widthEm: 0.085 },
   shadows: [{ color: '#ffffff70', offsetYEm: 0.015, blurEm: 0.035 }],
 };
+
+export const CAPTION_UNDERLINE = { offsetEm: 0.49, heightEm: 0.075, shadow: '#161116b3' };
 
 const SOFT_SHADOW = [{ color: '#000d', blurEm: 0.22, offsetYEm: 0.07 }];
 const OUTLINE = { color: '#000000', widthEm: 0.086 };
@@ -47,7 +55,7 @@ export function getCaptionGlow(color: string): CaptionShadow[] {
   ];
 }
 
-export function getCaptionWordPaint(spec: WordVisualSpec, ink: string = spec.color) {
+export function getCaptionWordPaint(spec: WordVisualSpec, ink: string = spec.color): CaptionWordPaint {
   const stroke = spec.outlineColor ? { color: spec.outlineColor, widthEm: spec.outlineWidthEm ?? 0.1 }
     : spec.shadowMode === 'heavy-outline' ? HEAVY_OUTLINE
       : spec.shadowMode === 'outline' || spec.shadowMode === 'neon' ? OUTLINE : undefined;
@@ -75,7 +83,7 @@ export function getCaptionWordPaint(spec: WordVisualSpec, ink: string = spec.col
       { color: '#22d3eab8', blurEm: 0, offsetXEm: spec.glitchOffsetEm },
     ];
   }
-  return { stroke, shadows };
+  return { stroke, shadows, underline: ink === 'transparent' ? undefined : spec.underline };
 }
 
 export function captionShadowCss(shadow: CaptionShadow): string {
@@ -141,7 +149,7 @@ export function drawWipedCaptionText(
 
 export function drawCaptionText(
   ctx: CanvasRenderingContext2D, text: string, px: number, ink: string,
-  { stroke, shadows }: { stroke?: CaptionStroke; shadows: readonly CaptionShadow[] },
+  { stroke, shadows, underline }: CaptionWordPaint,
   inkFill?: WordVisualSpec['inkFill'],
 ) {
   const drawStroke = () => {
@@ -185,5 +193,17 @@ export function drawCaptionText(
       ctx.fillStyle = fill;
       ctx.fillText(text, 0, 0);
     } else drawFill();
+  }
+  if (underline && underline.progress > 0) {
+    const width = ctx.measureText(text).width;
+    const height = px * CAPTION_UNDERLINE.heightEm;
+    ctx.save();
+    ctx.fillStyle = underline.color;
+    ctx.shadowColor = CAPTION_UNDERLINE.shadow;
+    ctx.shadowBlur = px * 0.09;
+    ctx.beginPath();
+    ctx.roundRect(-width / 2, px * CAPTION_UNDERLINE.offsetEm, width * underline.progress, height, height / 2);
+    ctx.fill();
+    ctx.restore();
   }
 }
