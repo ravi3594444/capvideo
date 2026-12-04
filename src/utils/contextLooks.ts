@@ -21,8 +21,8 @@ export const CONTEXT_PRESET_PACKS: CuratedPresetPack[] = [
   },
   {
     id: 'pack-editorial-accent', label: 'Editorial Accent', intent: 'context',
-    subtitle: 'Warm serif type with a restrained italic accent', sampleText: 'Finding your voice.',
-    apply: { style: 'st-editorial', fontFamily: 'editorial', position: 'pos-third', accentColor: '#ffc8ad', fontSize: 26, revealMode: 'spotlight', effect: 'fadeIn', wordsPerPage: '3', wordSpacing: 0.13 },
+    subtitle: 'Ivory serif text with warm italic emphasis', sampleText: 'Find your voice.',
+    apply: { style: 'st-editorial', fontFamily: 'editorial', position: 'pos-third', accentColor: '#ffc8ad', fontSize: 28, revealMode: 'spotlight', effect: 'fadeIn', wordsPerPage: '4', wordSpacing: 0.17 },
   },
   {
     id: 'pack-contrast-cut', label: 'Contrast Cut', intent: 'context',
@@ -31,8 +31,8 @@ export const CONTEXT_PRESET_PACKS: CuratedPresetPack[] = [
   },
   {
     id: 'pack-studio-lower-third', label: 'Studio Lower Third', intent: 'context',
-    subtitle: 'Readable dialogue bar with cool highlights for names and details', sampleText: 'Here is the story.',
-    apply: { style: 'st-cinema', fontFamily: 'system', position: 'pos-bottom', accentColor: '#93ddff', fontSize: 21, revealMode: 'spotlight', effect: 'none', wordsPerPage: '4', wordSpacing: 0.14 },
+    subtitle: 'Steady dialogue on charcoal with an ice-blue accent', sampleText: 'Here is the story.',
+    apply: { style: 'st-cinema', fontFamily: 'manrope', position: 'pos-bottom', accentColor: '#93ddff', fontSize: 22, revealMode: 'spotlight', effect: 'none', wordsPerPage: '4', wordSpacing: 0.16 },
   },
   {
     id: 'pack-data-stamp', label: 'Data Stamp', intent: 'context',
@@ -71,29 +71,33 @@ export function usesContextEmphasis(style: CaptionStyle, reveal: RevealMode): bo
 export function getContextWordSpec(
   style: CaptionStyle, fontFamily: CaptionFont | undefined, fontCss: string,
   word: string, emphasis: EmphasisRole | undefined, accent: string,
+  reservedEmphasis = emphasis,
 ): WordVisualSpec {
-  const serif = style === 'st-editorial' || (style === 'st-behind-subject' && fontFamily === 'editorial');
+  const editorial = style === 'st-editorial';
+  const markerLine = style === 'st-highlight';
+  const lowerThird = style === 'st-cinema';
+  const serif = editorial || (style === 'st-behind-subject' && fontFamily === 'editorial');
   const hollow = style === 'st-behind-subject' && fontFamily === 'system';
   const condensed = style === 'st-classic' && Boolean(emphasis);
-  const marker = Boolean(emphasis) && (style === 'st-highlight' || style === 'st-typewriter');
-  const color = emphasis && emphasis !== 'key' ? contextColors[emphasis] : accent;
+  const marker = Boolean(emphasis) && (markerLine || style === 'st-typewriter');
+  const color = !editorial && !markerLine && !lowerThird && emphasis && emphasis !== 'key' ? contextColors[emphasis] : accent;
   const ink = emphasis ? color : serif ? '#fff4e6' : '#ffffff';
 
   return {
     displayText: style === 'st-hormozi' || condensed || (style === 'st-behind-subject' && !serif) ? word.toUpperCase() : word,
     fontCss: condensed ? '"Oswald", Impact, sans-serif' : fontCss,
-    fontWeight: serif ? 700 : emphasis || style === 'st-hormozi' || style === 'st-behind-subject' ? 800 : 650,
-    fontStyle: serif && emphasis ? 'italic' : 'normal',
+    fontWeight: lowerThird ? 650 : serif ? 700 : emphasis || style === 'st-hormozi' || style === 'st-behind-subject' ? 800 : 650,
+    fontStyle: serif && (editorial ? reservedEmphasis : emphasis) ? 'italic' : 'normal',
     color: hollow ? 'transparent' : marker ? getCaptionContrastInk(color) : ink,
     backgroundColor: marker ? color : null,
-    borderRadiusEm: style === 'st-typewriter' ? 0.14 : 0.22,
-    outlineColor: hollow ? ink : undefined,
-    outlineWidthEm: hollow ? 0.055 : undefined,
+    borderRadiusEm: style === 'st-typewriter' ? 0.14 : markerLine ? 0.32 : 0.22,
+    outlineColor: hollow ? ink : editorial ? '#241914' : undefined,
+    outlineWidthEm: hollow ? 0.055 : editorial ? 0.039 : undefined,
     opacity: 1,
     scale: condensed ? 1.13 : 1,
     translateYEm: 0,
     rotateDeg: 0,
-    shadowMode: marker || style === 'st-cinema' ? 'none' : style === 'st-hormozi' ? 'glow' : 'soft',
+    shadowMode: marker || lowerThird ? 'none' : style === 'st-hormozi' ? 'glow' : 'soft',
     isSpotlightKey: Boolean(emphasis),
   };
 }

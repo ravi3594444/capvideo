@@ -18,10 +18,10 @@ export interface GalleryTemplate {
 }
 
 const preferredLooks = [
-  'pack-focus-cut', 'pack-headline-stack', 'pack-depth-headline', 'pack-editorial-accent',
-  'pack-broadcast', 'pack-field-notes', 'pack-candy-wave', 'pack-type-remix',
-  'pack-signal-highlight', 'pack-press-card', 'pack-heavy-outline',
-  'pack-conversation', 'pack-spotlight', 'pack-marker-mix', 'pack-comic-beat',
+  'pack-focus-cut', 'pack-headline-stack', 'pack-spotlight', 'pack-editorial-accent',
+  'pack-broadcast', 'pack-signal-highlight', 'pack-marker-mix', 'pack-depth-headline',
+  'pack-studio-lower-third', 'pack-press-card', 'pack-heavy-outline',
+  'pack-conversation', 'pack-field-notes', 'pack-type-remix',
   'pack-neon-club', 'pack-behind-subject', 'pack-hero-moment',
 ];
 

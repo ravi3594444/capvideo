@@ -76,13 +76,6 @@ export function getCaptionWordPaint(spec: WordVisualSpec, ink: string = spec.col
       { color: tint(0.92), blurEm: spread * 0.38 },
     ];
   }
-  if (spec.glitchOffsetEm) {
-    shadows = [
-      ...shadows,
-      { color: '#ff2d55b8', blurEm: 0, offsetXEm: -spec.glitchOffsetEm },
-      { color: '#22d3eab8', blurEm: 0, offsetXEm: spec.glitchOffsetEm },
-    ];
-  }
   return { stroke, shadows, underline: ink === 'transparent' ? undefined : spec.underline };
 }
 
@@ -109,8 +102,19 @@ function getWipeStops(progress: number) {
   return { solid: edge - WIPE_FEATHER, edge };
 }
 
-export function captionWipeCss(progress: number): string {
+function getWipeDriftEm(progress: number, bleedEm: number) {
+  // Let the solid paint travel through the right-hand halo before the mask lifts.
+  return bleedEm * 0.5 * progress ** 2;
+}
+
+export function captionWipeCss(progress: number, bleedEm = 0): string {
   const { solid, edge } = getWipeStops(progress);
+  if (bleedEm) {
+    const drift = getWipeDriftEm(progress, bleedEm);
+    // mask-size has more room on both sides. Keep the sweep anchored to the word itself.
+    const stop = (fraction: number) => `calc(${fraction * 100}% + ${((0.5 - fraction) * bleedEm + drift).toFixed(4)}em)`;
+    return `linear-gradient(to right, #000 ${stop(solid)}, transparent ${stop(edge)})`;
+  }
   return `linear-gradient(to right, #000 ${solid * 100}%, transparent ${edge * 100}%)`;
 }
 
@@ -119,6 +123,7 @@ export function drawWipedCaptionText(
   paint: ReturnType<typeof getCaptionWordPaint>, progress: number, wordWidth: number,
   inkFill?: WordVisualSpec['inkFill'],
   drawBackground?: (context: CanvasRenderingContext2D) => void,
+  bleedEm = 0,
 ) {
   scratch.clearRect(0, 0, scratch.canvas.width, scratch.canvas.height);
   scratch.save();
@@ -131,7 +136,8 @@ export function drawWipedCaptionText(
   drawCaptionText(scratch, text, px, ink, paint, inkFill);
   scratch.globalAlpha = 1;
   const { solid, edge } = getWipeStops(progress);
-  const mask = scratch.createLinearGradient((solid - 0.5) * wordWidth, 0, (edge - 0.5) * wordWidth, 0);
+  const drift = getWipeDriftEm(progress, bleedEm) * px;
+  const mask = scratch.createLinearGradient((solid - 0.5) * wordWidth + drift, 0, (edge - 0.5) * wordWidth + drift, 0);
   mask.addColorStop(0, '#000');
   mask.addColorStop(1, 'transparent');
   scratch.globalCompositeOperation = 'destination-in';

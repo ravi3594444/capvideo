@@ -1,7 +1,10 @@
 import { getCaptionWords, validateEmphasis, type CaptionEmphasis, type EmphasisRole } from '../../shared/captionEmphasis.ts';
 import { CONTEXT_PRESET_PACKS, getContextWordSpec, usesContextEmphasis } from './contextLooks.ts';
 import { getCaptionContrastInk, isLightColor } from './captionPaint.ts';
-import { DEFAULT_HEADLINE_SETTINGS, HEADLINE_PAUSE_SECONDS, HEADLINE_PHRASE_WORDS, HEADLINE_WORD_PADDING, type HeadlineSettings } from './headlineStack.ts';
+import {
+  DEFAULT_HEADLINE_SETTINGS, HEADLINE_FRAME_FILL, HEADLINE_MIN_SUPPORT_SCALE, HEADLINE_PAUSE_HOLD,
+  HEADLINE_PAUSE_SECONDS, HEADLINE_PHRASE_WORDS, HEADLINE_SUPPORT_SCALE, HEADLINE_WORD_PADDING, type HeadlineSettings,
+} from './headlineStack.ts';
 
 export type AspectRatio = 'r916' | 'r11' | 'r169';
 export type CaptionStyle =
@@ -40,6 +43,7 @@ export type EntranceEffect =
   | 'wave'
   | 'neonPulse'
   | 'maskSlide';
+export type CaptionMotion = Exclude<EntranceEffect, 'bounce' | 'glitch' | 'scramble'>;
 export type WordsPerPage = 'auto' | '2' | '3' | '4';
 export type PageLayoutMode = 'replace' | 'stack';
 export type CaptionBlendMode = 'normal' | 'difference';
@@ -140,15 +144,6 @@ export interface TimedSegment {
   end: number;
 }
 
-export const CAP_PALETTE = [
-  '#ffd60a',
-  '#ff5d8f',
-  '#22d3ee',
-  '#a3e635',
-  '#fb923c',
-  '#c084fc',
-];
-
 export const DEFAULT_STYLE_CONFIG: StyleConfig = {
   style: 'st-highlight',
   fontFamily: 'manrope',
@@ -157,7 +152,7 @@ export const DEFAULT_STYLE_CONFIG: StyleConfig = {
   fontSize: 22,
   wordSpacing: 0.26,
   revealMode: 'karaoke',
-  effect: 'scaleUp',
+  effect: 'none',
   wordsPerPage: 'auto',
   pageLayout: 'replace',
   spotlightAuto: true,
@@ -309,11 +304,11 @@ export const CAPTION_STYLE_CATALOG: CaptionStyleMeta[] = [
   {
     id: 'st-kinetic-mix',
     category: 'font-switch',
-    label: 'Kinetic Trio',
-    desc: 'Words alternate serif italic & mono at each beat',
+    label: 'Type Contrast',
+    desc: 'Serif emphasis for key words and monospaced figures',
     noBackground: true,
     defaultReveal: 'build',
-    defaultEffect: 'bounce',
+    defaultEffect: 'fadeIn',
   },
   {
     id: 'st-typewriter',
@@ -338,26 +333,26 @@ export const CAPTION_STYLE_CATALOG: CaptionStyleMeta[] = [
     id: 'st-highlight',
     category: 'creator',
     label: 'Word Highlight',
-    desc: 'Spoken word pops inside a bright yellow box',
+    desc: 'A steady highlight follows the spoken word',
     defaultReveal: 'karaoke',
-    defaultEffect: 'scaleUp',
+    defaultEffect: 'none',
   },
   {
     id: 'st-pop',
     category: 'creator',
-    label: 'One-Word Pop',
-    desc: 'Punches one spoken word center-beat at a time',
+    label: 'Word Cuts',
+    desc: 'One clear word at a time, timed to speech',
     noBackground: true,
     defaultReveal: 'pop',
-    defaultEffect: 'scaleUp',
+    defaultEffect: 'none',
   },
   {
     id: 'st-cycle',
     category: 'creator',
-    label: 'Colour Cycle',
-    desc: 'Each word cycles through bright palette colors',
-    defaultReveal: 'build',
-    defaultEffect: 'bounce',
+    label: 'Accent Flow',
+    desc: 'White type with a steady accent on the key word',
+    defaultReveal: 'spotlight',
+    defaultEffect: 'none',
   },
   {
     id: 'st-karaoke',
@@ -370,11 +365,11 @@ export const CAPTION_STYLE_CATALOG: CaptionStyleMeta[] = [
   {
     id: 'st-bounce',
     category: 'creator',
-    label: 'Elastic Bounce',
-    desc: 'Dynamic upward bounce & tilt on spoken word',
+    label: 'Beat Lift',
+    desc: 'A small lift on the key word, with steady supporting type',
     noBackground: true,
-    defaultReveal: 'karaoke',
-    defaultEffect: 'bounce',
+    defaultReveal: 'spotlight',
+    defaultEffect: 'wave',
   },
   {
     id: 'st-neon',
@@ -404,11 +399,11 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   {
     id: 'pack-broadcast',
     label: 'Broadcast',
-    subtitle: 'Steady white subtitles on a charcoal matte',
+    subtitle: 'Clear white dialogue on a charcoal matte',
     intent: 'clean',
-    sampleText: 'Here’s the story.',
+    sampleText: 'Here is the story.',
     featured: true,
-    apply: { style: 'st-cinema', fontFamily: 'manrope', position: 'pos-bottom', revealMode: 'flash', effect: 'fadeIn', wordsPerPage: '4', pageLayout: 'replace', fontSize: 22, accentColor: '#161a22', wordSpacing: 0.19, spotlightAuto: false },
+    apply: { style: 'st-cinema', fontFamily: 'system', position: 'pos-bottom', revealMode: 'flash', effect: 'fadeIn', wordsPerPage: '4', pageLayout: 'replace', fontSize: 23, accentColor: '#161a22', wordSpacing: 0.17, spotlightAuto: false },
   },
   {
     id: 'pack-field-notes',
@@ -432,50 +427,51 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   },
   {
     id: 'pack-candy-wave',
-    label: 'Candy Wave',
-    subtitle: 'Rainbow words sway as a dark highlight follows the speaker',
+    label: 'Soft Accent',
+    subtitle: 'White type builds on the beat with one warm accent',
     intent: 'social',
-    sampleText: 'Keep it fun.',
+    sampleText: 'Make it memorable.',
     featured: true,
     apply: {
       style: 'st-cycle',
       fontFamily: 'manrope',
       position: 'pos-third',
-      revealMode: 'karaoke',
-      effect: 'wave',
+      revealMode: 'build',
+      effect: 'fadeIn',
       wordsPerPage: '3',
       fontSize: 25,
       wordSpacing: 0.22,
-      spotlightAuto: false,
+      accentColor: '#ffd6ad',
+      spotlightAuto: true,
     },
   },
   {
     id: 'pack-type-remix',
     label: 'Type Remix',
-    subtitle: 'Spoken words bounce between italic serif and mono capitals',
+    subtitle: 'Simple type leads into an italic keyword or a monospaced figure',
     intent: 'expressive',
-    sampleText: 'Mix it up.',
+    sampleText: 'Find your voice.',
     featured: true,
     apply: {
       style: 'st-kinetic-mix',
       fontFamily: 'system',
       position: 'pos-third',
-      revealMode: 'flash',
-      effect: 'bounce',
+      revealMode: 'build',
+      effect: 'fadeIn',
       wordsPerPage: '3',
       fontSize: 24,
       accentColor: '#ffc6a9',
       wordSpacing: 0.22,
-      spotlightAuto: false,
+      spotlightAuto: true,
     },
   },
   {
     id: 'pack-signal-highlight',
     label: 'Signal Highlight',
-    subtitle: 'A warm pill tracks the word being spoken',
+    subtitle: 'A warm pill follows the words on a steady line',
     intent: 'social',
     sampleText: 'Make words count.',
-    apply: { style: 'st-highlight', fontFamily: 'manrope', position: 'pos-third', revealMode: 'karaoke', effect: 'scaleUp', wordsPerPage: '3', pageLayout: 'replace', fontSize: 26, accentColor: '#ffdc75', wordSpacing: 0.2 },
+    apply: { style: 'st-highlight', fontFamily: 'manrope', position: 'pos-third', revealMode: 'karaoke', effect: 'none', wordsPerPage: '3', pageLayout: 'replace', fontSize: 26, accentColor: '#ffdc75', wordSpacing: 0.2 },
   },
   {
     id: 'pack-press-card',
@@ -553,30 +549,32 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
     apply: {
       style: 'st-font-switch',
       fontFamily: 'manrope',
+      position: 'pos-third',
       revealMode: 'spotlight',
       effect: 'fadeIn',
       wordsPerPage: '4',
       spotlightAuto: true,
       blendMode: 'normal',
       accentColor: '#ffc592',
-      fontSize: 24,
+      fontSize: 26,
+      wordSpacing: 0.18,
     },
   },
   {
     id: 'pack-pop-word',
-    label: 'One-Word Bounce',
-    subtitle: 'Rapid centered single-word kinetic hook',
+    label: 'Single Word',
+    subtitle: 'Centered condensed type cuts between spoken words',
     intent: 'social',
     sampleText: 'Say it louder.',
     apply: {
       style: 'st-pop',
       fontFamily: 'impact',
       revealMode: 'pop',
-      effect: 'bounce',
+      effect: 'none',
       wordsPerPage: '3',
       spotlightAuto: true,
       blendMode: 'normal',
-      accentColor: '#a3e635',
+      accentColor: '#eaf0ce',
       fontSize: 30,
     },
   },
@@ -618,19 +616,19 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   },
   {
     id: 'pack-cyber',
-    label: 'Glitch Decode',
-    subtitle: 'RGB split reveal in crisp monospace',
+    label: 'Terminal Reveal',
+    subtitle: 'Crisp monospace writes in with the voice',
     intent: 'expressive',
     sampleText: 'Trace the signal.',
     apply: {
       style: 'st-typewriter',
       fontFamily: 'mono',
       revealMode: 'build',
-      effect: 'glitch',
+      effect: 'typewriter',
       wordsPerPage: '4',
       spotlightAuto: true,
       blendMode: 'normal',
-      accentColor: '#22d3ee',
+      accentColor: '#8cdbde',
       fontSize: 22,
     },
   },
@@ -660,11 +658,11 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
   },
   {
     id: 'pack-comic-beat',
-    label: 'Comic Pop',
-    subtitle: 'Violet letters with a white outline',
+    label: 'Comic Cut',
+    subtitle: 'A violet accent and firm outline on a short phrase',
     intent: 'social',
     sampleText: 'One more time.',
-    apply: { style: 'st-pop', fontFamily: 'impact', revealMode: 'pop', effect: 'flipUp', fontSize: 28, accentColor: '#ad92ff', position: 'pos-third' },
+    apply: { style: 'st-pop', fontFamily: 'impact', revealMode: 'flash', effect: 'fadeIn', fontSize: 28, accentColor: '#e5c6ff', position: 'pos-third' },
   },
   {
     id: 'pack-amber-stack',
@@ -712,7 +710,7 @@ export const CURATED_PRESET_PACKS: CuratedPresetPack[] = [
     subtitle: 'Clean spoken words build into a handwritten accent',
     intent: 'expressive',
     sampleText: 'Small wins add up.',
-    apply: { position: 'pos-third', style: 'st-kinetic-mix', fontFamily: 'manrope', revealMode: 'build', effect: 'wave', fontSize: 26, wordSpacing: 0.19, accentColor: '#cfeb8d' },
+    apply: { position: 'pos-third', style: 'st-kinetic-mix', fontFamily: 'manrope', revealMode: 'build', effect: 'wave', fontSize: 28, wordSpacing: 0.18, accentColor: '#cfeb8d' },
   },
   {
     id: 'pack-dispatch',
@@ -744,22 +742,19 @@ export const REVEAL_MODE_OPTIONS: { id: RevealMode; label: string; desc: string 
   { id: 'pop', label: 'One-Word', desc: 'Single spoken word centered on the beat' },
 ];
 
-export const ENTRANCE_EFFECT_OPTIONS: { id: EntranceEffect; label: string }[] = [
+export const ENTRANCE_EFFECT_OPTIONS: { id: CaptionMotion; label: string }[] = [
   { id: 'none', label: 'None' },
   { id: 'fadeIn', label: 'Fade in' },
-  { id: 'scaleUp', label: 'Scale punch' },
-  { id: 'bounce', label: 'Elastic bounce' },
+  { id: 'scaleUp', label: 'Gentle scale' },
   { id: 'maskSlide', label: 'Mask slide' },
   { id: 'typewriter', label: 'Typewriter' },
-  { id: 'scramble', label: 'Scramble decode' },
-  { id: 'glitch', label: 'Glitch RGB' },
   { id: 'flipUp', label: 'Flip up' },
-  { id: 'wave', label: 'Sine wave' },
+  { id: 'wave', label: 'Word lift' },
   { id: 'neonPulse', label: 'Neon pulse' },
 ];
 
 const DEPTH_DRIFT = 0.05;
-const HERO_PUNCH = 0.48;
+const HERO_PUNCH = 0.22;
 
 function captionBeat(elapsed: number, duration: number) {
   const progress = Math.max(0, Math.min(1, elapsed / Math.max(0.001, duration)));
@@ -791,12 +786,19 @@ export function resolveEffectiveReveal(config: StyleConfig): RevealMode {
   return CAPTION_STYLE_CATALOG.find((s) => s.id === config.style)?.defaultReveal ?? 'karaoke';
 }
 
-export function resolveEffectiveEffect(config: StyleConfig): EntranceEffect {
+function readableCaptionMotion(style: CaptionStyle, effect: EntranceEffect): CaptionMotion {
+  if (effect === 'scramble') return 'typewriter';
+  if (effect === 'glitch') return style === 'st-typewriter' ? 'typewriter' : 'fadeIn';
+  if (effect === 'bounce') return style === 'st-bounce' ? 'wave' : 'fadeIn';
+  return effect;
+}
+
+export function resolveEffectiveEffect(config: StyleConfig): CaptionMotion {
   if (config.style === 'st-headline-stack') {
     return config.effect === 'none' || config.effect === 'fadeIn' ? config.effect : 'maskSlide';
   }
-  if (config.effect) return config.effect;
-  return CAPTION_STYLE_CATALOG.find((s) => s.id === config.style)?.defaultEffect ?? 'scaleUp';
+  const effect = config.effect ?? CAPTION_STYLE_CATALOG.find((s) => s.id === config.style)?.defaultEffect ?? 'none';
+  return readableCaptionMotion(config.style, effect);
 }
 
 function getEditorialTreatment(style: CaptionStyle, effect: EntranceEffect, reveal: RevealMode) {
@@ -1438,7 +1440,6 @@ export interface WordVisualSpec {
   translateYEm: number;
   rotateDeg: number;
   shadowMode: WordShadowMode;
-  glitchOffsetEm?: number;
   isSpotlightKey?: boolean;
   isHidden?: boolean;
   outlineColor?: string;
@@ -1450,24 +1451,7 @@ export interface WordVisualSpec {
   borderRadiusEm?: number;
 }
 
-const SCRAMBLE_GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#@$%';
 const SPOTLIGHT_INKS = { positive: '#b7edc5', caution: '#ff9b9f', number: '#9fdbff' };
-
-function scrambleString(word: string, revealRatio: number, seed: number): string {
-  if (revealRatio >= 1) return word;
-  const locked = Math.floor(word.length * Math.max(0, revealRatio));
-  let out = '';
-  for (let i = 0; i < word.length; i++) {
-    const ch = word[i];
-    if (i < locked || /[^a-zA-Z0-9]/.test(ch)) {
-      out += ch;
-    } else {
-      const idx = Math.abs(seed + i * 7) % SCRAMBLE_GLYPHS.length;
-      out += SCRAMBLE_GLYPHS[idx];
-    }
-  }
-  return out;
-}
 
 export function getWordVisualSpec(opts: {
   style: CaptionStyle;
@@ -1500,7 +1484,7 @@ export function getWordVisualSpec(opts: {
     activeWordIndex,
     accentColor,
     revealMode,
-    effect = 'none',
+    effect: requestedEffect = 'none',
     cueElapsedSec = 0.25,
     cueDurationSec = 1.5,
     wordElapsedSec,
@@ -1511,6 +1495,7 @@ export function getWordVisualSpec(opts: {
     isNegative = false,
     currentTimeSec = 0,
   } = opts;
+  const effect = readableCaptionMotion(style, requestedEffect);
 
   const effectiveReveal =
     revealMode ?? CAPTION_STYLE_CATALOG.find((s) => s.id === style)?.defaultReveal ?? 'karaoke';
@@ -1518,10 +1503,11 @@ export function getWordVisualSpec(opts: {
   const isOn = wordIndex === activeWordIndex;
   const isPast = wordIndex < activeWordIndex;
   const isFuture = wordIndex > activeWordIndex;
-  const typeAccent = isSpotlightKey || (effectiveReveal === 'karaoke' && isOn);
+  const typeAccent = isSpotlightKey;
   const semanticInk = emphasisRole && emphasisRole !== 'key' ? SPOTLIGHT_INKS[emphasisRole]
     : isNegative ? SPOTLIGHT_INKS.caution : accentColor;
   const wordTime = opts.wordStartSec === undefined ? wordElapsedSec ?? cueElapsedSec : currentTimeSec - opts.wordStartSec;
+  const keySpoken = isSpotlightKey && (isPast || (isOn && wordTime >= 0));
   const wordInterval = opts.wordIntervalSec ?? wordDurationSec;
   const beat = isOn ? captionBeat(wordTime, Math.min(0.28, wordInterval)) : 0;
 
@@ -1545,7 +1531,7 @@ export function getWordVisualSpec(opts: {
     return {
       displayText: word,
       fontCss: baseFont,
-      fontWeight: isHeadlineWord ? 800 : 650,
+      fontWeight: isHeadlineWord ? 800 : 675,
       fontStyle: 'normal',
       color: isHeadlineWord ? accentColor : supportColor,
       backgroundColor: null,
@@ -1555,7 +1541,7 @@ export function getWordVisualSpec(opts: {
       rotateDeg: 0,
       shadowMode: shadow ? 'soft' : 'none',
       outlineColor: stroke ? '#162018' : undefined,
-      outlineWidthEm: isHeadlineWord ? 0.014 + contrast * 0.044 : 0.021 + contrast * 0.075,
+      outlineWidthEm: isHeadlineWord ? 0.018 + contrast * 0.047 : 0.025 + contrast * 0.075,
       glow: glowStrength > 0 ? { strength: glowStrength, spread: spread / 100 * (isHeadlineWord ? 1 : 0.58) } : undefined,
       wipe: isHeadlineWord && effect === 'maskSlide' && progress < 1 ? progress : undefined,
       isHidden: elapsed < -0.002,
@@ -1604,7 +1590,7 @@ export function getWordVisualSpec(opts: {
         fontCss: baseFont,
         fontWeight: 800,
         fontStyle: 'normal',
-        color: style === 'st-hero-moment' && isSpotlightKey ? accentColor : '#ffffff',
+        color: style === 'st-hero-moment' && keySpoken ? accentColor : '#ffffff',
         backgroundColor: null,
         opacity: 1,
         scale: 1,
@@ -1694,19 +1680,18 @@ export function getWordVisualSpec(opts: {
       break;
 
     case 'st-kinetic-mix': {
-      const beatType = wordIndex % 3;
-      const useMono = beatType === 1;
-      const useSerif = beatType === 2;
+      const useMono = isSpotlightKey && emphasisRole === 'number';
+      const useSerif = isSpotlightKey && !useMono;
       spec = {
-        displayText: useMono ? word.toUpperCase() : word,
+        displayText: word,
         fontCss: useMono ? monoFont : useSerif ? serifFont : baseFont,
         fontWeight: 700,
         fontStyle: useSerif ? 'italic' : 'normal',
-        color: isPast || isOn ? accentColor : '#ffffff',
+        color: keySpoken ? semanticInk : '#ffffff',
         backgroundColor: null,
         opacity: 1,
-        scale: isOn ? 1.18 : 1,
-        translateYEm: isOn ? -0.05 : 0,
+        scale: 1,
+        translateYEm: 0,
         rotateDeg: 0,
         shadowMode: 'soft',
       };
@@ -1719,7 +1704,7 @@ export function getWordVisualSpec(opts: {
         fontCss: baseFont,
         fontWeight: 700,
         fontStyle: 'normal',
-        color: isOn || isSpotlightKey ? accentColor : '#ffffff',
+        color: keySpoken ? semanticInk : '#ffffff',
         backgroundColor: null,
         opacity: isFuture ? 0.28 : 1,
         scale: 1,
@@ -1735,10 +1720,10 @@ export function getWordVisualSpec(opts: {
         fontCss: baseFont,
         fontWeight: 700,
         fontStyle: 'normal',
-        color: isOn && isSpotlightKey ? accentColor : '#ffffff',
+        color: keySpoken ? semanticInk : '#ffffff',
         backgroundColor: null,
         opacity: 1,
-        scale: isOn && isSpotlightKey ? 1.15 : 1,
+        scale: 1,
         translateYEm: 0,
         rotateDeg: 0,
         shadowMode: 'heavy-outline',
@@ -1751,13 +1736,13 @@ export function getWordVisualSpec(opts: {
         fontCss: baseFont,
         fontWeight: 800,
         fontStyle: 'normal',
-        color: isOn || isSpotlightKey ? accentColor : '#ffffff',
+        color: keySpoken ? accentColor : '#ffffff',
         backgroundColor: null,
         opacity: 1,
-        scale: isOn ? 1.18 : 1,
+        scale: 1,
         translateYEm: 0,
         rotateDeg: 0,
-        shadowMode: 'soft',
+        shadowMode: 'outline',
       };
       break;
 
@@ -1767,13 +1752,14 @@ export function getWordVisualSpec(opts: {
         fontCss: baseFont,
         fontWeight: 800,
         fontStyle: 'normal',
-        color: CAP_PALETTE[wordIndex % CAP_PALETTE.length],
-        backgroundColor: isOn ? '#111111' : null,
+        color: keySpoken ? accentColor : '#ffffff',
+        backgroundColor: null,
         opacity: 1,
-        scale: isOn ? 1.22 : 1,
+        scale: 1,
         translateYEm: 0,
-        rotateDeg: isOn ? -2 : 0,
+        rotateDeg: 0,
         shadowMode: 'outline',
+        isSpotlightKey,
       };
       break;
 
@@ -1806,12 +1792,12 @@ export function getWordVisualSpec(opts: {
         fontCss: baseFont,
         fontWeight: 800,
         fontStyle: 'normal',
-        color: isOn || isSpotlightKey ? accentColor : '#ffffff',
+        color: keySpoken ? semanticInk : '#ffffff',
         backgroundColor: null,
         opacity: 1,
-        scale: isOn ? 1.34 : 1,
-        translateYEm: isOn ? -0.14 : 0,
-        rotateDeg: isOn ? -2 : 0,
+        scale: 1,
+        translateYEm: 0,
+        rotateDeg: 0,
         shadowMode: 'soft',
       };
       break;
@@ -1918,33 +1904,25 @@ export function getWordVisualSpec(opts: {
     }
   }
 
-  const energetic = effect === 'scaleUp' || effect === 'bounce';
-
   // Axis 1: Reveal Mode behavior
   const contextual = usesContextEmphasis(style, effectiveReveal);
   if (contextual) {
     const spoken = isPast || (isOn && (wordElapsedSec ?? 0) >= 0);
     const showEmphasis = style === 'st-hormozi' || spoken;
-    spec = getContextWordSpec(style, fontFamily, baseFont, word, showEmphasis ? emphasisRole : undefined, accentColor);
+    spec = getContextWordSpec(style, fontFamily, baseFont, word, showEmphasis ? emphasisRole : undefined, accentColor, emphasisRole);
   } else if (effectiveReveal === 'pop') {
     spec.isHidden = !isOn;
-    if (isOn) {
-      spec.scale = Math.max(spec.scale, 1.35);
-    }
   } else if (effectiveReveal === 'build') {
     if (isFuture) {
       spec.isHidden = true;
     }
-  } else if (effectiveReveal === 'spotlight' && style !== 'st-neon') {
+  } else if (effectiveReveal === 'spotlight' && style !== 'st-neon' && style !== 'st-cycle') {
     if (isSpotlightKey) {
       spec.isSpotlightKey = true;
-      spec.scale = energetic ? Math.max(spec.scale, 1.25) : 1;
       spec.fontWeight = 800;
-      if (spec.backgroundColor === null) spec.color = semanticInk;
+      if (spec.backgroundColor === null) spec.color = keySpoken ? semanticInk : '#ffffff';
     } else {
-      if (!isOn) spec.opacity = Math.min(spec.opacity, 0.84);
-      if (!energetic) spec.scale = 1;
-      else if (!isOn) spec.scale = Math.min(spec.scale, 0.96);
+      spec.opacity = Math.min(spec.opacity, 0.94);
     }
   }
 
@@ -1955,19 +1933,15 @@ export function getWordVisualSpec(opts: {
   const progress = Math.max(0, Math.min(1, entranceTime / Math.max(0.001, Math.min(0.28, entranceSpan * 0.65))));
   const easeOut = 1 - Math.pow(1 - progress, 3);
   if (wordElapsedSec !== undefined && isOn && !usesHeadlineLayout(style, effect)) {
-    const strength = effectiveReveal === 'pop' ? 0.24 + beat * 0.48 : beat;
-    spec.scale = 1 + (spec.scale - 1) * strength;
-    spec.translateYEm *= strength;
-    spec.rotateDeg *= strength;
+    spec.scale = 1 + Math.min(0.08, spec.scale - 1) * beat;
+    spec.translateYEm *= beat;
+    spec.rotateDeg *= beat;
   }
 
   if (effect === 'fadeIn') {
     spec.opacity *= 0.65 + 0.35 * easeOut;
-  } else if (effect === 'scaleUp') {
-    spec.scale *= 0.96 + 0.04 * easeOut;
-  } else if (effect === 'bounce') {
-    spec.translateYEm -= beat * 0.08;
-    spec.scale *= 1 + beat * 0.055;
+  } else if (effect === 'scaleUp' && isSpotlightKey) {
+    spec.scale *= 1 + beat * 0.06;
   } else if (effect === 'maskSlide') {
     spec.translateYEm += (1 - easeOut) * 0.15;
     spec.opacity *= 0.72 + 0.28 * easeOut;
@@ -1976,35 +1950,16 @@ export function getWordVisualSpec(opts: {
     spec.rotateDeg += (1 - easeOut) * -3;
     spec.opacity *= 0.75 + 0.25 * easeOut;
   } else if (effect === 'wave') {
-    const waveTime = cueElapsedSec - (wordIndex % 3) * 0.035;
-    spec.translateYEm -= captionBeat(waveTime, 0.32) * 0.07;
+    if (isSpotlightKey) spec.translateYEm -= beat * 0.06;
   } else if (effect === 'neonPulse') {
     if (style !== 'st-neon') spec.shadowMode = 'neon';
-    spec.scale *= 1 + (style !== 'st-neon' || isSpotlightKey ? beat * 0.035 : 0);
-  } else if (effect === 'typewriter' || effect === 'scramble') {
+  } else if (effect === 'typewriter') {
     if (isFuture) spec.opacity = Math.min(spec.opacity, 0.30);
     if (isOn) {
       const writeTime = Math.max(0.001, Math.min(wordInterval * 0.64, 0.09 + 0.025 * Array.from(word).length));
       const writeProgress = Math.max(0, Math.min(1, wordTime / writeTime));
-      if (writeProgress < 1) {
-        if (effect === 'typewriter') spec.wipe = writeProgress;
-        else spec.displayText = scrambleString(spec.displayText, writeProgress, wordIndex * 13);
-      }
+      if (writeProgress < 1) spec.wipe = writeProgress;
     }
-  } else if (effect === 'glitch') {
-    const offset = captionBeat(entranceTime, Math.min(0.17, entranceSpan)) * 0.095;
-    if (offset > 0.001) spec.glitchOffsetEm = offset;
-  }
-
-  const keyBeat = energetic && isOn && (
-    isHeadlineWord || (isSpotlightKey && (
-      effectiveReveal === 'spotlight' || effectiveReveal === 'pop'
-      || style === 'st-highlight' || style === 'st-hormozi'
-    ))
-  );
-  if (keyBeat && wordElapsedSec != null && wordElapsedSec >= 0) {
-    spec.scale *= 1 + 0.14 * beat;
-    spec.translateYEm -= 0.04 * beat;
   }
 
   return spec;
@@ -2301,12 +2256,6 @@ function captionBreakPenalty(words: CaptionLayoutWord[], split: number) {
   return 0.22;
 }
 
-export function getVisibleCaptionRow(row: CaptionLayoutRow, time: number, gap: number): CaptionLayoutRow {
-  if (row.align !== 'end') return row;
-  const words = row.words.filter(word => word.start <= time + 0.002);
-  return { ...row, words, width: getCaptionRowWordWidth(words, gap) * row.scale };
-}
-
 // Size the unchanging slots around the full word and its active styling so
 // timing, animated scale, and partially revealed letters cannot move a line break.
 export function createCaptionLayout(
@@ -2352,15 +2301,9 @@ export function createCaptionLayout(
         isHeadlineWord,
       });
       const font = `${spec.fontStyle} ${spec.fontWeight} 100px ${spec.fontCss}`;
-      let textWidth = measureText(spec.displayText, font);
-      if (effect === 'scramble') {
-        const paintedWord = spec.displayText === word.toUpperCase() ? word.toUpperCase() : word;
-        for (let i = 0; i <= paintedWord.length; i++) {
-          textWidth = Math.max(textWidth, measureText(scrambleString(paintedWord, i / paintedWord.length, index * 13), font));
-        }
-      }
+      const textWidth = measureText(spec.displayText, font);
       const baseWidth = textWidth + wordPadding * 2;
-      const scale = Math.max(1, spec.scale) * (effect === 'scaleUp' ? 1.14 : effect === 'neonPulse' ? 1.09 : 1);
+      const scale = Math.max(1, spec.scale);
       const rotation = Math.abs(spec.rotateDeg) + (effect === 'flipUp' ? 5 : 0);
       const slide = headlineStack ? 0 : 0.25;
       const offset = Math.abs(spec.translateYEm) + (effect === 'maskSlide' ? slide : 0);
@@ -2383,8 +2326,8 @@ export function createCaptionLayout(
   const makeRow = (rowWords: CaptionLayoutWord[], rowIndex: number, headline = false, align?: CaptionLayoutRow['align']): CaptionLayoutRow => {
     const width = getCaptionRowWordWidth(rowWords, gap);
     const depth = getDepthRowAppearance(config, rowIndex);
-    const headlineScale = headline ? (config.headline ?? DEFAULT_HEADLINE_SETTINGS).size / 100 : align ? 0.64 : 0.78;
-    const scale = headlineStack ? Math.min(headlineScale, availableWidth * 0.86 / Math.max(0.01, width)) : depth.scale;
+    const headlineScale = headline ? (config.headline ?? DEFAULT_HEADLINE_SETTINGS).size / 100 : align ? HEADLINE_SUPPORT_SCALE : 0.86;
+    const scale = headlineStack ? Math.min(headlineScale, availableWidth * HEADLINE_FRAME_FILL / Math.max(0.01, width)) : depth.scale;
     return {
       words: rowWords,
       width: width * scale,
@@ -2441,13 +2384,67 @@ export function createCaptionLayout(
     const firstStart = wordStart(first);
     const until = wordStart(end);
     const last = slots[end - 1];
-    const speechWindow = editorial && timed ? {
+    const speechWindow = (editorial || headlineStack) && timed ? {
       start: firstStart,
-      end: Math.min(until, last.start + last.duration + 0.24),
+      end: Math.min(until, last.start + last.duration + (headlineStack ? HEADLINE_PAUSE_HOLD : 0.24)),
     } : undefined;
     pages.push({ firstWordIndex: first, start: first === 0 ? cue.start : firstStart, end: until, speechWindow, rows });
   };
+
+  const makeHeadlineRows = (first: number, end: number) => {
+    const pageWords = slots.slice(first, end);
+    const selected = explicit
+      ? pageWords.find(({ index }) => emphasis.has(index))
+      : spotlightAuto ? pickHeadlineWord(pageWords) : undefined;
+    if (!selected) return { rows: [makeRow(pageWords, 0)], selected };
+
+    const index = selected.index - first;
+    const before = pageWords.slice(0, index);
+    const after = pageWords.slice(index + 1);
+    const rows: CaptionLayoutRow[] = [];
+    if (before.length) rows.push(makeRow(before, 0, false, 'start'));
+    rows.push(makeRow([makeSlot(selected.word, selected.index, true)], 0, true));
+    if (after.length) rows.push(makeRow(after, 0, false, 'end'));
+    return { rows, selected };
+  };
+
+  const headlineRowsFit = (rows: CaptionLayoutRow[]) => rows.every(row =>
+    row.headline ? rows.length === 1 || row.scale > HEADLINE_SUPPORT_SCALE : row.scale >= HEADLINE_MIN_SUPPORT_SCALE);
+
   for (let firstWordIndex = 0; firstWordIndex < slots.length;) {
+    if (headlineStack) {
+      let end = firstWordIndex + 1;
+      const limit = Math.min(slots.length, firstWordIndex + HEADLINE_PHRASE_WORDS);
+      while (end < limit) {
+        const previous = slots[end - 1];
+        if (endsHeadlinePhrase(previous.word) || slots[end].start - previous.start - previous.duration > HEADLINE_PAUSE_SECONDS) break;
+        end++;
+      }
+      let page = makeHeadlineRows(firstWordIndex, end);
+      if (!headlineRowsFit(page.rows)) {
+        // Split a dense phrase at a readable seam before shrinking its support text.
+        const phraseEnd = end;
+        end = firstWordIndex + 1;
+        page = makeHeadlineRows(firstWordIndex, end);
+        let best = -Infinity;
+        for (let split = firstWordIndex + 2; split < phraseEnd; split++) {
+          const candidate = makeHeadlineRows(firstWordIndex, split);
+          if (!headlineRowsFit(candidate.rows)) continue;
+          const score = split - firstWordIndex - captionBreakPenalty(slots, split) * 2
+            - (phraseEnd - split === 1 ? 1.25 : 0);
+          if (score > best) {
+            end = split;
+            page = candidate;
+            best = score;
+          }
+        }
+      }
+      if (page.selected && !emphasis.has(page.selected.index)) emphasis.set(page.selected.index, 'key');
+      addPage(firstWordIndex, end, page.rows);
+      firstWordIndex = end;
+      continue;
+    }
+
     const planned = regularPages.get(firstWordIndex);
     if (planned) {
       addPage(firstWordIndex, planned.end, planned.rows);
@@ -2456,39 +2453,17 @@ export function createCaptionLayout(
     }
     const remaining = slots.length - firstWordIndex;
     let nextWordIndex = Math.min(slots.length, firstWordIndex + (remaining === pageSize + 1 && pageSize > 2 ? pageSize - 1 : pageSize));
-    if (headlineStack) {
-      nextWordIndex = firstWordIndex + 1;
-      const limit = Math.min(slots.length, firstWordIndex + HEADLINE_PHRASE_WORDS);
-      while (nextWordIndex < limit) {
-        const previous = slots[nextWordIndex - 1];
-        if (endsHeadlinePhrase(previous.word) || slots[nextWordIndex].start - previous.start - previous.duration > HEADLINE_PAUSE_SECONDS) break;
-        nextWordIndex++;
-      }
-    } else {
-      for (let index = firstWordIndex + 1; index < nextWordIndex; index++) {
-        const previous = slots[index - 1];
-        if (endsHeadlinePhrase(previous.word) || slots[index].start - previous.start - previous.duration > 0.45) {
-          nextWordIndex = index;
-          break;
-        }
+    for (let index = firstWordIndex + 1; index < nextWordIndex; index++) {
+      const previous = slots[index - 1];
+      if (endsHeadlinePhrase(previous.word) || slots[index].start - previous.start - previous.duration > 0.45) {
+        nextWordIndex = index;
+        break;
       }
     }
     const pageWords = slots.slice(firstWordIndex, nextWordIndex);
     const fullRow = makeRow(pageWords, 0);
     let rows = [fullRow];
-    if (headlineStack) {
-      const key = explicit ? pageWords.find(({ index }) => emphasis.has(index)) : spotlightAuto ? pickHeadlineWord(pageWords) : undefined;
-      if (key) {
-        const index = key.index - firstWordIndex;
-        if (!emphasis.has(key.index)) emphasis.set(key.index, 'key');
-        const lead = pageWords.slice(0, index);
-        const tail = pageWords.slice(index + 1);
-        rows = [];
-        if (lead.length) rows.push(makeRow(lead, 0, false, 'start'));
-        rows.push(makeRow([makeSlot(key.word, key.index, true)], 0, true));
-        if (tail.length) rows.push(makeRow(tail, 0, false, 'end'));
-      }
-    } else if (!singleLineDepth && pageWords.length > 1) {
+    if (!singleLineDepth && pageWords.length > 1) {
       if (isDepth && !Number(config.wordsPerPage)) {
         const split = Math.floor(pageWords.length / 2);
         rows = [makeRow(pageWords.slice(0, split), 0), makeRow(pageWords.slice(split), 1)];
@@ -2512,11 +2487,16 @@ export function createCaptionLayout(
 }
 
 function pickHeadlineWord(words: CaptionLayoutWord[]) {
-  const tokens = words.map(({ word }) => /^\d+(?:[.,]\d+)?[x×]$/iu.test(normalizeToken(word)) ? 'the' : word);
-  const hasMultiplier = tokens.some((token, index) => token !== words[index].word);
-  const picks = suggestCaptionEmphasis(tokens.join(' '), tokens);
-  const selected = picks.find(pick => words.length >= 4 || (hasMultiplier && words.length >= 3) || pick.role !== 'key');
-  return selected ? words[selected.index] : undefined;
+  const tokens = words.map(({ word }, index) => {
+    const normalized = normalizeToken(word);
+    const previous = index > 0 ? normalizeToken(words[index - 1].word) : '';
+    const filler = (normalized === 'know' && previous === 'you') || (normalized === 'mean' && previous === 'i');
+    return filler || /^\d+(?:[.,]\d+)?[x×]$/iu.test(normalized) ? 'the' : word;
+  });
+  const selected = strongestEditorialEmphasis(suggestCaptionEmphasis(tokens.join(' '), tokens));
+  if (!selected) return undefined;
+  const word = words[selected.index];
+  return selected.role !== 'key' || words.length >= 3 || normalizeToken(word.word).length >= 7 ? word : undefined;
 }
 
 export function getActiveCaptionPage(layout: CaptionLayout, activeWordIndex: number, time?: number): CaptionLayoutPage | undefined {

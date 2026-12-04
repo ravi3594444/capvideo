@@ -11,7 +11,6 @@ import {
   getCaptionPlacement,
   getCaptionWordClock,
   getPreviousCaptionPage,
-  getVisibleCaptionRow,
   getWordVisualSpec,
   isNegativeEmphasisWord,
   prepareCaptionRenderCues,
@@ -22,7 +21,7 @@ import {
   type StyleConfig,
 } from './captions';
 import { CAPTION_DEPTH_OUTLINE, CAPTION_DIFFERENCE_OUTLINE, drawCaptionText, drawWipedCaptionText, getCaptionWordPaint } from './captionPaint';
-import { createHeadlineBackdropSampler, HEADLINE_WORD_PADDING } from './headlineStack';
+import { createHeadlineBackdropSampler, HEADLINE_WIPE_BLEED_EM, HEADLINE_WORD_PADDING } from './headlineStack';
 import type { AudioGraphHandle, NoiseCleanStrength } from './audioEngine';
 
 export const VIDEO_EXPORT_DIMENSIONS = {
@@ -332,7 +331,8 @@ export async function exportBurnedInWebM(
       const page = getActiveCaptionPage(layout, on, currentTime);
       const rows = page?.rows ?? [];
       const cueElapsed = Math.max(0, currentTime - (page?.start ?? cue.start));
-      const cueDuration = Math.max(headlineStack ? 0.001 : 0.2, (page?.end ?? cue.end) - (page?.start ?? cue.start));
+      const pageEnd = (headlineStack ? page?.speechWindow?.end : undefined) ?? page?.end ?? cue.end;
+      const cueDuration = Math.max(headlineStack ? 0.001 : 0.2, pageEnd - (page?.start ?? cue.start));
       ctx.textBaseline = 'middle';
 
       const previousCue = pageLayout === 'stack' && effectiveReveal !== 'pop' && page?.firstWordIndex === 0
@@ -384,10 +384,9 @@ export async function exportBurnedInWebM(
       for (const row of rows) {
         const px = fontPx * row.scale;
         const wordGapPx = px * wordGap;
-        const visibleRow = getVisibleCaptionRow(row, currentTime, wordGap);
-        const rowWidth = visibleRow.width * fontPx;
+        const rowWidth = row.width * fontPx;
         let cursor = row.align === 'start' ? -boxWidth / 2 : row.align === 'end' ? boxWidth / 2 - rowWidth : -rowWidth / 2;
-        for (const { word, index, width: slotWidth, start, duration } of visibleRow.words) {
+        for (const { word, index, width: slotWidth, start, duration } of row.words) {
           const x = cursor + slotWidth * px / 2;
           cursor += slotWidth * px + wordGapPx;
           const y = rowTop + row.height * fontPx / 2;
@@ -442,7 +441,8 @@ export async function exportBurnedInWebM(
             context.fill();
           } : undefined;
           if (spec.wipe !== undefined && wipeContext) {
-            drawWipedCaptionText(ctx, wipeContext, spec.displayText, px, color, paint, spec.wipe, paintedWidth, spec.inkFill, drawBackground);
+            drawWipedCaptionText(ctx, wipeContext, spec.displayText, px, color, paint, spec.wipe, paintedWidth, spec.inkFill, drawBackground,
+              headlineStack ? HEADLINE_WIPE_BLEED_EM : 0);
           } else {
             drawBackground?.(ctx);
             drawCaptionText(ctx, spec.displayText, px, color, paint, spec.inkFill);
@@ -469,7 +469,8 @@ export async function exportBurnedInWebM(
         videoContext.textBaseline = 'middle';
         videoContext.globalAlpha = word.opacity;
         if (word.wipe !== undefined && wipeContext) {
-          drawWipedCaptionText(videoContext, wipeContext, word.text, word.px, 'transparent', paint, word.wipe, word.width);
+          drawWipedCaptionText(videoContext, wipeContext, word.text, word.px, 'transparent', paint, word.wipe, word.width,
+            undefined, undefined, headlineStack ? HEADLINE_WIPE_BLEED_EM : 0);
         } else {
           drawCaptionText(videoContext, word.text, word.px, 'transparent', paint);
         }

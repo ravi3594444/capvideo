@@ -21,6 +21,11 @@ export const HEADLINE_ACCENT_COLOR = '#aff585';
 export const HEADLINE_PHRASE_WORDS = 10;
 export const HEADLINE_PAUSE_SECONDS = 0.42;
 export const HEADLINE_WORD_PADDING = 0.04;
+export const HEADLINE_FRAME_FILL = 0.93;
+export const HEADLINE_SUPPORT_SCALE = 0.74;
+export const HEADLINE_MIN_SUPPORT_SCALE = 0.60;
+export const HEADLINE_PAUSE_HOLD = 0.32;
+export const HEADLINE_WIPE_BLEED_EM = 1.7;
 export const HEADLINE_SAMPLE_TEXT = 'Make a little progress every day.';
 
 export function createHeadlineBackdropSampler() {

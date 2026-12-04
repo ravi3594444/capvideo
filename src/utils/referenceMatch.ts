@@ -149,7 +149,7 @@ export async function analyzeReferenceVideo(refVideo: HTMLVideoElement): Promise
 
   if (distinct >= 3) {
     style = 'st-cycle';
-    styleLabel = 'Colour Cycle (multiple vibrant hues)';
+    styleLabel = 'Accent Flow (dominant accent)';
   } else if (pr > 225 && pg > 225 && pb > 225) {
     style = 'st-classic';
     styleLabel = 'Classic (clean white captions)';

@@ -17,6 +17,7 @@ import {
   cuesToTimedTokens,
   CURATED_PRESET_PACKS,
   DEFAULT_STYLE_CONFIG,
+  ENTRANCE_EFFECT_OPTIONS,
   encodeWav16kMono,
   findActiveCaption,
   findStylePreviewCaption,
@@ -38,7 +39,6 @@ import {
   getCaptionContainerSpec,
   getCaptionHeadlineIndex,
   getPreviousCaptionPage,
-  getVisibleCaptionRow,
   getWordVisualSpec,
   getWordVerticalPadding,
   mergeCaptionWithNext,
@@ -47,6 +47,7 @@ import {
   prepareHeadlineCues,
   prepareCaptionRenderCues,
   redoCaptionHistory,
+  resolveEffectiveEffect,
   shiftCaptions,
   snapCueStartToTime,
   splitCaption,
@@ -362,9 +363,10 @@ test('curated headline, outline, and label treatments resolve from saved style s
   assert.deepEqual(layout.pages.flatMap(page => page.rows.flatMap(row => row.words.map(item => item.word))), words);
   assert.ok(layout.pages.every(page => page.rows.length <= 2));
   const comic = settings('pack-comic-beat');
-  const comicWord = getWordVisualSpec({ ...comic, word: 'word', wordIndex: 2, activeWordIndex: 2 });
-  assert.equal(comicWord.outlineColor, '#ffffff');
-  assert.equal(comicWord.displayText, 'WORD');
+  const comicWord = getWordVisualSpec({ ...comic, word: 'word', wordIndex: 2, activeWordIndex: 2, isSpotlightKey: true });
+  assert.equal(comicWord.shadowMode, 'outline');
+  assert.equal(comicWord.displayText, 'word');
+  assert.equal(comicWord.color, '#e5c6ff');
   const label = settings('pack-white-label');
   assert.equal(getCaptionContainerSpec(label.style, label.effect, label.accentColor).backdropColor, '#f9f8f6');
 });
@@ -401,19 +403,19 @@ test('featured preset settings use existing saved styles and create distinct cap
   assert.equal(typing.displayText, 'spoken');
   assert.ok(typing.wipe !== undefined && typing.wipe < 0.5);
 
-  const candyWave = config('pack-candy-wave');
-  const currentCandyWord = getWordVisualSpec({ ...candyWave, ...beat });
-  const nextCandyWord = getWordVisualSpec({ ...candyWave, ...beat, wordIndex: 2 });
-  assert.notEqual(currentCandyWord.color, nextCandyWord.color);
-  assert.equal(currentCandyWord.backgroundColor, '#111111');
-  assert.equal(nextCandyWord.backgroundColor, null);
+  const softAccent = config('pack-candy-wave');
+  const key = getWordVisualSpec({ ...softAccent, ...beat, isSpotlightKey: true });
+  const support = getWordVisualSpec({ ...softAccent, ...beat, wordIndex: 0 });
+  assert.equal(key.color, '#ffd6ad');
+  assert.equal(support.color, '#ffffff');
+  assert.equal(key.backgroundColor, null);
 
   const typeRemix = config('pack-type-remix');
   const baseBeat = getWordVisualSpec({ ...typeRemix, ...beat, wordIndex: 0 });
-  const monoBeat = getWordVisualSpec({ ...typeRemix, ...beat });
-  const serifBeat = getWordVisualSpec({ ...typeRemix, ...beat, wordIndex: 2, activeWordIndex: 2 });
+  const monoBeat = getWordVisualSpec({ ...typeRemix, ...beat, word: '42%', isSpotlightKey: true, emphasisRole: 'number' });
+  const serifBeat = getWordVisualSpec({ ...typeRemix, ...beat, wordIndex: 2, activeWordIndex: 2, isSpotlightKey: true });
   assert.equal(baseBeat.fontCss, getCaptionFontStack(typeRemix.fontFamily));
-  assert.equal(monoBeat.displayText, 'SPOKEN');
+  assert.equal(monoBeat.displayText, '42%');
   assert.match(monoBeat.fontCss, /JetBrains Mono/);
   assert.equal(serifBeat.fontStyle, 'italic');
   assert.match(serifBeat.fontCss, /Playfair Display/);
@@ -541,6 +543,7 @@ test('emphasis ranks short hooks, skips hesitations, and pulses only on the sele
   assert.deepEqual(extractAutoKeyWords('Speed vs quality').sort(), ['quality', 'speed']);
   const settings = {
     ...DEFAULT_STYLE_CONFIG,
+    effect: 'scaleUp' as const,
     word: 'count',
     wordIndex: 2,
     activeWordIndex: 2,
@@ -551,6 +554,7 @@ test('emphasis ranks short hooks, skips hesitations, and pulses only on the sele
   const peak = getWordVisualSpec({ ...settings, isSpotlightKey: true, wordElapsedSec: 0.07 });
   const ordinary = getWordVisualSpec({ ...settings, isSpotlightKey: false, wordElapsedSec: 0.07 });
   assert.ok(peak.scale > settled.scale);
+  assert.ok(peak.scale <= 1.06);
   assert.equal(ordinary.scale, settled.scale);
   assert.equal(getCaptionHeadlineIndex({ id: 'plain', start: 0, end: 1, text: 'Make it count.', keyWords: [] }, ['Make', 'it', 'count.'], 'st-minimal', 'scaleUp'), -1);
 });
@@ -721,10 +725,11 @@ test('depth captions drift as a large, two-tone stack and hero motion follows a 
   assert.ok(start.fontScale > 1.5);
   assert.ok(start.shift > 0 && end.shift < 0);
   assert.equal(getCaptionBlockMotion('st-hero-moment', cue, 0.2).blockScale, 1);
-  assert.ok(getCaptionBlockMotion('st-hero-moment', cue, 1.18).blockScale > 1.4);
+  const peak = getCaptionBlockMotion('st-hero-moment', cue, 1.18).blockScale;
+  assert.ok(peak > 1.18 && peak <= 1.22);
   assert.equal(getCaptionBlockMotion('st-hero-moment', cue, 2.18).blockScale, 1);
   const heroFit = getCaptionFrameFit({ ...config, style: 'st-hero-moment' }, 290, 91, 300, 534);
-  assert.ok(290 * heroFit.x * 1.48 <= 300 * 0.88 + 0.001);
+  assert.ok(290 * heroFit.x * peak <= 300 * 0.88 + 0.001);
   const depthFit = getCaptionFrameFit(config, 290, 91, 300, 534);
   assert.ok(290 * depthFit.x / 2 + 300 * 0.05 <= 300 * 0.44 + 0.001);
   assert.equal(getCaptionPlacement({ ...config, position: 'pos-centre' }).followSubject, true);
@@ -821,14 +826,37 @@ test('Headline Stack keeps spoken words in order across three aligned rows', () 
   assert.deepEqual(rows.map(row => row.align), ['start', undefined, 'end']);
   assert.equal(rows[1].words[0].index, 5);
   assert.ok(rows[1].scale > rows[0].scale * 2);
-  const tail = getVisibleCaptionRow(rows[2], 6.25, 0.15);
-  assert.deepEqual(tail.words.map(item => item.word), ['takes']);
-  assert.ok(tail.width > 0 && tail.width < rows[2].width);
+  const trailing = rows[2].words.map(({ word, index, start }) => getWordVisualSpec({
+    ...config, word, wordIndex: index, activeWordIndex: 6, currentTimeSec: 6.25, wordStartSec: start,
+  }));
+  assert.deepEqual(trailing.map(spec => spec.isHidden), [false, true]);
   assert.ok(layout.pages.every(page => page.rows.every(row => row.width <= 14.001)));
   const single = createCaptionLayout({ ...cue, text: 'Unbelievable.', keyWords: ['unbelievable'] }, config, 6, measureCaptionTestText);
   assert.equal(single.pages[0].rows.length, 1);
   assert.equal(single.pages[0].rows[0].headline, true);
   assert.ok(single.pages[0].rows[0].width <= 6.001);
+});
+
+test('Headline Stack picks the significant figure and leaves quiet phrases in support type', () => {
+  const config = getCaptionPresetStyle(CURATED_PRESET_PACKS.find(look => look.id === 'pack-headline-stack')!);
+  const cue = { id: 'figure', start: 0, end: 2, text: 'Reach grew 42% overnight.' };
+  const page = createCaptionLayout(cue, config, 14, measureCaptionTestText).pages[0];
+  assert.equal(page.rows.find(row => row.headline)?.words[0].word, '42%');
+  assert.equal(createCaptionLayout({ ...cue, text: 'Today changed everything.' }, config, 14, measureCaptionTestText)
+    .pages[0].rows.find(row => row.headline)?.words[0].word, 'everything.');
+  assert.ok(createCaptionLayout({ ...cue, text: 'Uh, you know, it is.' }, config, 14, measureCaptionTestText)
+    .pages[0].rows.every(row => !row.headline));
+});
+
+test('Headline Stack breaks dense phrases at readable seams without dropping spoken words', () => {
+  const config = getCaptionPresetStyle(CURATED_PRESET_PACKS.find(look => look.id === 'pack-headline-stack')!);
+  const text = 'Detailed research supported rapid conversations and encouraged meaningful improvement.';
+  const cue = { id: 'dense', start: 0, end: 6, text, keyWords: ['conversations'] };
+  const { pages } = createCaptionLayout(cue, config, 7, measureCaptionTestText);
+  assert.ok(pages.length > 1);
+  assert.equal(pages.flatMap(page => page.rows.flatMap(row => row.words.map(word => word.word))).join(' '), text);
+  assert.equal(pages.flatMap(page => page.rows).find(row => row.headline)?.words[0].word, 'conversations');
+  assert.ok(pages.every(page => page.rows.length <= 3 && page.rows.every(row => row.width <= 7 && (row.headline || row.scale >= 0.60))));
 });
 
 test('Headline Stack joins short cues into a phrase while keeping source times and edits', () => {
@@ -939,6 +967,33 @@ test('Headline Stack writes longer words more slowly and settles within short ca
   assert.equal(frame('productivity', 0.23, 0.28).wipe, undefined);
 });
 
+test('editorial emphasis keeps its typography stable and applies the look’s chosen color on speech', () => {
+  const config = (id: string) => getCaptionPresetStyle(CURATED_PRESET_PACKS.find(pack => pack.id === id)!);
+  const editorial = config('pack-editorial-accent');
+  const word = { word: 'growth', wordIndex: 1, activeWordIndex: 1, emphasisRole: 'positive', isSpotlightKey: true, wordElapsedSec: 0.1 } as const;
+  const before = getWordVisualSpec({ ...editorial, ...word, activeWordIndex: 0 });
+  const on = getWordVisualSpec({ ...editorial, ...word });
+  const held = getWordVisualSpec({ ...editorial, ...word, activeWordIndex: 2 });
+  assert.equal(before.fontStyle, 'italic');
+  assert.equal(on.fontStyle, before.fontStyle);
+  assert.equal(on.fontWeight, before.fontWeight);
+  assert.equal(on.scale, before.scale);
+  assert.equal(before.color, '#fff4e6');
+  assert.equal(on.color, editorial.accentColor);
+  assert.equal(held.color, on.color);
+  assert.equal(on.outlineColor, '#241914');
+
+  const marker = config('pack-marker-line');
+  assert.equal(getWordVisualSpec({ ...marker, ...word }).backgroundColor, marker.accentColor);
+  assert.equal(getWordVisualSpec({ ...marker, ...word, emphasisRole: 'number' }).backgroundColor, marker.accentColor);
+  const broadcast = config('pack-studio-lower-third');
+  const next = getWordVisualSpec({ ...broadcast, ...word, activeWordIndex: 0 });
+  const active = getWordVisualSpec({ ...broadcast, ...word });
+  assert.equal(active.color, broadcast.accentColor);
+  assert.equal(active.fontWeight, next.fontWeight);
+  assert.equal(active.scale, next.scale);
+});
+
 test('highlight chips, classic outlines and progressive karaoke have distinct paint', () => {
   const active = { word: 'color', wordIndex: 0, activeWordIndex: 0, accentColor: '#ffd60a' };
   const highlight = getWordVisualSpec({ ...active, style: 'st-highlight', revealMode: 'karaoke' });
@@ -1021,14 +1076,34 @@ test('stack uses one previous phrase and one current row, while pop follows sour
 
 test('spoken motion settles before a fast word switch and later typewriter words still write in', () => {
   const word = { ...DEFAULT_STYLE_CONFIG, word: 'first', wordIndex: 0, activeWordIndex: 0, wordStartSec: 1, wordIntervalSec: 0.075, wordDurationSec: 0.075 };
-  const frame = (time: number) => getWordVisualSpec({ ...word, style: 'st-bounce', effect: 'bounce',
+  const frame = (time: number) => getWordVisualSpec({ ...word, style: 'st-bounce', effect: 'bounce', isSpotlightKey: true,
     wordElapsedSec: time - 1, currentTimeSec: time });
-  assert.equal(frame(1).scale, 1);
-  assert.ok(frame(1.0375).scale > 1);
-  assert.ok(Math.abs(frame(1.075).scale - 1) < 0.001);
+  assert.ok(Math.abs(frame(1).translateYEm) < 0.001);
+  assert.ok(frame(1.0375).translateYEm < -0.05);
+  assert.equal(frame(1.0375).scale, 1);
+  assert.ok(Math.abs(frame(1.075).translateYEm) < 0.001);
 
   const typing = getWordVisualSpec({ ...word, style: 'st-typewriter', effect: 'typewriter', revealMode: 'build',
     word: 'आगे', wordIndex: 5, activeWordIndex: 5, cueElapsedSec: 1.45, wordElapsedSec: 0.02, currentTimeSec: 1.02 });
   assert.equal(typing.displayText, 'आगे');
   assert.ok(typing.wipe !== undefined && typing.wipe < 0.5);
+});
+
+test('older effects open with the real caption text and without palette cycling or forced pops', () => {
+  const word = { ...DEFAULT_STYLE_CONFIG, word: 'Signal', wordIndex: 1, activeWordIndex: 1, wordElapsedSec: 0.03 };
+  const retired = ['scramble', 'glitch', 'bounce'] as const;
+  assert.ok(ENTRANCE_EFFECT_OPTIONS.every(({ id }) => !retired.some(effect => id === (effect as string))));
+  assert.equal(resolveEffectiveEffect({ ...DEFAULT_STYLE_CONFIG, effect: 'scramble' }), 'typewriter');
+  for (const effect of ['scramble', 'glitch'] as const) {
+    const spec = getWordVisualSpec({ ...word, style: 'st-typewriter', effect, revealMode: 'build' });
+    assert.equal(spec.displayText, 'Signal');
+    assert.ok(spec.wipe !== undefined);
+  }
+
+  const pop = getWordVisualSpec({ ...word, style: 'st-pop', effect: 'bounce', revealMode: 'pop' });
+  assert.equal(pop.scale, 1);
+  assert.equal(pop.rotateDeg, 0);
+  const flow = (wordIndex: number, isSpotlightKey: boolean) => getWordVisualSpec({ ...word,
+    style: 'st-cycle', effect: 'bounce', accentColor: '#ffd6ad', wordIndex, isSpotlightKey });
+  assert.deepEqual([flow(0, false).color, flow(1, true).color, flow(2, false).color], ['#ffffff', '#ffd6ad', '#ffffff']);
 });

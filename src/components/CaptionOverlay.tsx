@@ -10,7 +10,6 @@ import {
   getCaptionPlacement,
   getCaptionWordClock,
   getPreviousCaptionPage,
-  getVisibleCaptionRow,
   getWordVisualSpec,
   isNegativeEmphasisWord,
   resolveEffectiveEffect,
@@ -20,7 +19,7 @@ import {
 } from '../utils/captions';
 import { CAPTION_DEPTH_OUTLINE, CAPTION_DIFFERENCE_OUTLINE, CAPTION_UNDERLINE, captionInkFillCss, captionShadowCss, captionWipeCss, getCaptionWordPaint } from '../utils/captionPaint';
 import { usesContextEmphasis } from '../utils/contextLooks';
-import { createHeadlineBackdropSampler, HEADLINE_WORD_PADDING } from '../utils/headlineStack';
+import { createHeadlineBackdropSampler, HEADLINE_WIPE_BLEED_EM, HEADLINE_WORD_PADDING } from '../utils/headlineStack';
 
 interface CaptionOverlayProps {
   cue: CaptionCue;
@@ -148,7 +147,6 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
           }}
         >
           {page.rows.map((row) => {
-            const visibleRow = getVisibleCaptionRow(row, currentTime, wordGap);
             return (
               <span
                 key={`${row.words[0].index}_${Boolean(row.headline)}`}
@@ -159,7 +157,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                   alignSelf: row.align === 'start' ? 'flex-start' : row.align === 'end' ? 'flex-end' : undefined,
                 }}
               >
-                {visibleRow.words.map(({ word, index, width, start, duration }) => {
+                {row.words.map(({ word, index, width, start, duration }) => {
                   const spec = getWordVisualSpec({
                     ...config,
                     word,
@@ -168,7 +166,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                     revealMode,
                     effect,
                     cueElapsedSec: Math.max(0, currentTime - page.start),
-                    cueDurationSec: Math.max(headlineStack ? 0.001 : 0.2, page.end - page.start),
+                    cueDurationSec: Math.max(headlineStack ? 0.001 : 0.2, (headlineStack ? page.speechWindow?.end ?? page.end : page.end) - page.start),
                     wordElapsedSec: clock.elapsed,
                     wordDurationSec: duration,
                     wordIntervalSec: clock.interval,
@@ -184,7 +182,8 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                   const { stroke, shadows } = outline ?? getCaptionWordPaint(spec, color);
                   const hollow = color === 'transparent';
                   const shadowList = [...shadows].reverse().map(captionShadowCss);
-                  const maskImage = spec.wipe === undefined ? undefined : captionWipeCss(spec.wipe);
+                  const maskBleed = headlineStack && spec.wipe !== undefined ? HEADLINE_WIPE_BLEED_EM : 0;
+                  const maskImage = spec.wipe === undefined ? undefined : captionWipeCss(spec.wipe, maskBleed);
                   const inkFill = outlineOnly ? undefined : spec.inkFill;
                   const underline = outlineOnly ? undefined : spec.underline;
 
@@ -207,6 +206,12 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
                             opacity: spec.opacity,
                             maskImage,
                             WebkitMaskImage: maskImage,
+                            maskClip: maskBleed ? 'no-clip' : undefined,
+                            WebkitMaskClip: maskBleed ? 'no-clip' : undefined,
+                            maskPosition: maskBleed ? 'center' : undefined,
+                            WebkitMaskPosition: maskBleed ? 'center' : undefined,
+                            maskSize: maskBleed ? `calc(100% + ${maskBleed}em) calc(100% + ${maskBleed}em)` : undefined,
+                            WebkitMaskSize: maskBleed ? `calc(100% + ${maskBleed}em) calc(100% + ${maskBleed}em)` : undefined,
                             paddingInline: headlineStack ? `${HEADLINE_WORD_PADDING}em` : undefined,
                             backgroundColor: outlineOnly ? 'transparent' : spec.backgroundColor ?? 'transparent',
                             '--caption-ink-fill': inkFill ? captionInkFillCss(color, inkFill) : undefined,

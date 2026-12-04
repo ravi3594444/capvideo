@@ -34,11 +34,11 @@ import {
   type CaptionFont,
   type CaptionPosition,
   type CuratedPresetPack,
-  type EntranceEffect,
+  type CaptionMotion,
   type StyleConfig,
 } from '../utils/captions';
 import { usesContextEmphasis } from '../utils/contextLooks';
-import { DEFAULT_HEADLINE_SETTINGS, HEADLINE_LIMITS, type HeadlineSettings } from '../utils/headlineStack';
+import { DEFAULT_HEADLINE_SETTINGS, HEADLINE_ACCENT_COLOR, HEADLINE_LIMITS, type HeadlineSettings } from '../utils/headlineStack';
 import type { CloudStylePreset } from '../lib/firestoreService';
 import { CaptionOverlay } from './CaptionOverlay';
 import './caption-looks.css';
@@ -99,21 +99,24 @@ const POSITION_OPTIONS: { value: CaptionPosition; label: string }[] = [
   { value: 'pos-centre', label: 'Centre' },
 ];
 
-const EFFECT_DESCRIPTIONS: Record<EntranceEffect, string> = {
+const EFFECT_DESCRIPTIONS: Record<CaptionMotion, string> = {
   none: 'Keeps the selected caption style without an added motion effect.',
   fadeIn: 'Brings in each phrase with a short fade.',
-  scaleUp: 'Brings each phrase in with a short, controlled scale change.',
-  bounce: 'Lifts and enlarges the spoken word as the phrase plays.',
+  scaleUp: 'Adds a small scale change on the key word.',
   maskSlide: 'Slides the phrase up as it fades in.',
   typewriter: 'Writes each word on its spoken beat and dims upcoming words.',
-  scramble: 'Decodes letters as the phrase appears.',
-  glitch: 'Adds a brief red and cyan offset around the letters.',
   flipUp: 'Tilts the phrase into place as it slides up.',
-  wave: 'Lifts the first words in a short wave as the phrase arrives.',
+  wave: 'Lifts the key word slightly as it’s spoken.',
   neonPulse: 'Keeps the glow steady with a gentle pulse on spoken words.',
 };
 
-function CaptionMotionPreview({ cue, previousCue, config, playing }: { cue: CaptionCue; previousCue?: CaptionCue; config: StyleConfig; playing: boolean }) {
+function CaptionMotionPreview({ cue, previousCue, config, playing, onScrub }: {
+  cue: CaptionCue;
+  previousCue?: CaptionCue;
+  config: StyleConfig;
+  playing: boolean;
+  onScrub?: () => void;
+}) {
   const duration = Math.max(0.001, cue.end - cue.start);
   const [elapsed, setElapsed] = useState(() => playing ? Math.min(0.02, duration / 2) : getCaptionLookPreviewTime(cue, config) - cue.start);
 
@@ -133,10 +136,24 @@ function CaptionMotionPreview({ cue, previousCue, config, playing }: { cue: Capt
     return () => cancelAnimationFrame(frame);
   }, [duration, playing]);
 
+  const playhead = Math.max(0, Math.min(elapsed, duration - 0.001));
   return (
     <>
-      <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={cue.start + Math.min(elapsed, duration)} config={config} />
-      <div className="caption-look-progress" aria-hidden="true"><span style={{ transform: `scaleX(${elapsed / duration})` }} /></div>
+      <div data-testid="live-style-preview" className="caption-look-live" aria-hidden="true">
+        <CaptionOverlay cue={cue} previousCue={previousCue} currentTime={cue.start + playhead} config={config} />
+        {!onScrub && <div className="caption-look-progress"><span style={{ transform: `scaleX(${playhead / duration})` }} /></div>}
+      </div>
+      {onScrub && (
+        <div className="caption-headline-timeline">
+          <label htmlFor="caption-headline-playhead">Reveal timing</label>
+          <output htmlFor="caption-headline-playhead" aria-hidden="true">{playhead.toFixed(2)} / {duration.toFixed(2)}s</output>
+          <input id="caption-headline-playhead" type="range" min={0} max={duration} step={0.01} value={playhead}
+            aria-valuetext={`${playhead.toFixed(2)} seconds into the caption`} onChange={(event) => {
+              onScrub();
+              setElapsed(event.currentTarget.valueAsNumber);
+            }} />
+        </div>
+      )}
     </>
   );
 }
@@ -167,55 +184,91 @@ function CaptionColorField({ id, label, color, onChange }: { id: string; label: 
   );
 }
 
-const HEADLINE_SLIDERS = [
-  { key: 'size', label: 'Headline size' },
-  { key: 'glow', label: 'Glow strength' },
-  { key: 'spread', label: 'Glow spread' },
+const HEADLINE_REVEALS = [
+  { id: 'maskSlide', label: 'Soft paint' },
+  { id: 'fadeIn', label: 'Fade' },
+  { id: 'none', label: 'Instant' },
 ] as const;
+
+function HeadlineSlider({ setting, label, value, disabled, onChange }: {
+  setting: 'size' | 'glow' | 'spread';
+  label: string;
+  value: number;
+  disabled?: boolean;
+  onChange: (value: number) => void;
+}) {
+  const id = `headline-${setting}`;
+  return (
+    <div>
+      <div className="caption-headline-setting">
+        <Label htmlFor={id}>{label}</Label>
+        <output htmlFor={id}>{value}%</output>
+      </div>
+      <Slider id={id} aria-label={label} getAriaValueText={(_, number) => `${number}%`}
+        {...HEADLINE_LIMITS[setting]} step={1} value={[value]} disabled={disabled}
+        onValueChange={(next) => onChange(typeof next === 'number' ? next : next[0])} />
+    </div>
+  );
+}
 
 function HeadlineControls({ config, onChange }: { config: StyleConfig; onChange: (config: StyleConfig) => void }) {
   const headline = config.headline ?? DEFAULT_HEADLINE_SETTINGS;
   const effect = resolveEffectiveEffect(config);
+  const isDefault = config.accentColor.toLowerCase() === HEADLINE_ACCENT_COLOR && effect === 'maskSlide'
+    && Object.entries(DEFAULT_HEADLINE_SETTINGS).every(([key, value]) => headline[key as keyof HeadlineSettings] === value);
   const updateHeadline = (patch: Partial<HeadlineSettings>) => onChange({ ...config, headline: { ...headline, ...patch } });
 
   return (
     <section className="caption-headline-controls" aria-labelledby="caption-headline-title">
-      <h3 id="caption-headline-title">Headline &amp; effects</h3>
-      <div className="caption-look-tuning-grid">
-        <CaptionColorField id="headline-accent-color" label="Emphasis colour" color={config.accentColor} onChange={(accentColor) => onChange({ ...config, accentColor })} />
+      <div className="caption-headline-setting">
+        <h3 id="caption-headline-title">Headline Stack</h3>
+        <button type="button" className="caption-look-preview-toggle" disabled={isDefault} onClick={() => onChange({
+          ...config, accentColor: HEADLINE_ACCENT_COLOR, headline: undefined, effect: 'maskSlide',
+        })}>
+          <RotateCcw size={13} aria-hidden="true" /> Reset look
+        </button>
+      </div>
+      <div className="caption-headline-colors">
+        <CaptionColorField id="headline-accent-color" label="Keyword colour" color={config.accentColor} onChange={(accentColor) => onChange({ ...config, accentColor })} />
         <CaptionColorField id="headline-support-color" label="Supporting text colour" color={headline.supportColor} onChange={(supportColor) => updateHeadline({ supportColor })} />
       </div>
       <div className="caption-headline-sliders">
-        {HEADLINE_SLIDERS.map(({ key, label }) => (
-          <div key={key}>
-            <div className="caption-headline-setting">
-              <Label htmlFor={`headline-${key}`}>{label}</Label>
-              <output htmlFor={`headline-${key}`}>{headline[key]}%</output>
-            </div>
-            <Slider id={`headline-${key}`} aria-label={label} getAriaValueText={(_, value) => `${value}%`}
-              {...HEADLINE_LIMITS[key]} step={1} value={[headline[key]]} disabled={key === 'spread' && headline.glow === 0}
-              onValueChange={(value) => updateHeadline({ [key]: typeof value === 'number' ? value : value[0] })} />
-          </div>
-        ))}
-      </div>
-      <div className="caption-headline-toggles">
-        <div className="caption-headline-setting">
-          <Label htmlFor="headline-stroke">Stroke</Label>
-          <Switch id="headline-stroke" size="sm" checked={headline.stroke} onCheckedChange={(stroke) => updateHeadline({ stroke })} />
-        </div>
-        <div className="caption-headline-setting">
-          <Label htmlFor="headline-shadow">Shadow</Label>
-          <Switch id="headline-shadow" size="sm" checked={headline.shadow} onCheckedChange={(shadow) => updateHeadline({ shadow })} />
-        </div>
+        <HeadlineSlider setting="size" label="Keyword size" value={headline.size} onChange={(size) => updateHeadline({ size })} />
       </div>
       <div className="caption-headline-entrance" role="group" aria-labelledby="headline-entrance-label">
-        <span id="headline-entrance-label">Entrance</span>
+        <span id="headline-entrance-label">Keyword reveal</span>
         <div>
-          {([{ id: 'maskSlide', label: 'Soft reveal' }, { id: 'fadeIn', label: 'Fade' }, { id: 'none', label: 'Still' }] as const).map(({ id, label }) => (
+          {HEADLINE_REVEALS.map(({ id, label }) => (
             <button key={id} className="caption-look-choice" type="button" aria-pressed={effect === id}
               onClick={() => onChange({ ...config, effect: id })}>{label}</button>
           ))}
         </div>
+      </div>
+      <div className="caption-headline-finish">
+        <h4>Glow &amp; contrast</h4>
+        <div className="caption-headline-sliders caption-headline-glow">
+          <HeadlineSlider setting="glow" label="Glow strength" value={headline.glow} onChange={(glow) => updateHeadline({ glow })} />
+          <HeadlineSlider setting="spread" label="Glow spread" value={headline.spread} disabled={headline.glow === 0}
+            onChange={(spread) => updateHeadline({ spread })} />
+        </div>
+        <div className="caption-headline-toggles">
+          <div className="caption-headline-setting">
+            <Label htmlFor="headline-stroke">Outline</Label>
+            <Switch id="headline-stroke" size="sm" checked={headline.stroke} onCheckedChange={(stroke) => updateHeadline({ stroke })} />
+          </div>
+          <div className="caption-headline-setting">
+            <Label htmlFor="headline-shadow">Shadow</Label>
+            <Switch id="headline-shadow" size="sm" checked={headline.shadow} onCheckedChange={(shadow) => updateHeadline({ shadow })} />
+          </div>
+        </div>
+      </div>
+      <div className="caption-headline-keyword">
+        <div className="caption-headline-setting">
+          <Label htmlFor="headline-auto-keyword">Pick keyword automatically</Label>
+          <Switch id="headline-auto-keyword" size="sm" checked={config.spotlightAuto ?? true}
+            onCheckedChange={(spotlightAuto) => onChange({ ...config, spotlightAuto })} />
+        </div>
+        <p className="caption-headline-help">To pick the headline word, tap a word on your video and mark it under Emphasize words.</p>
       </div>
     </section>
   );
@@ -330,7 +383,7 @@ export function StylePanel({
             </span>
             {showAppliedPreview
               ? <span>Showing {appliedLook?.label ?? appliedStyle.label}</span>
-              : !headlineStyle && <span>{effectiveReveal.label} · {effectiveEffect.label}</span>}
+              : headlineStyle ? <span>Keyword follows speech</span> : <span>{effectiveReveal.label} · {effectiveEffect.label}</span>}
           </div>
           {previewConfig ? (
             <div className="caption-look-actions">
@@ -370,6 +423,7 @@ export function StylePanel({
           {([{ id: 'looks', label: 'Looks' }, { id: 'customize', label: 'Customize' }] as const).map(({ id, label }) => (
             <button key={id} type="button" aria-pressed={styleView === id} onClick={(event) => {
               setStyleView(id);
+              if (id === 'customize' && headlineStyle) setShowPreview(true);
               event.currentTarget.closest('.workspace-panel')?.scrollTo({ top: 0 });
             }}>{label}</button>
           ))}
@@ -377,12 +431,11 @@ export function StylePanel({
       </div>
 
       {previewOpen && (
-        <div className="caption-look-player">
-          <div data-testid="live-style-preview" className="caption-look-live" aria-hidden="true">
-            <CaptionMotionPreview key={`${previewCue.id}_${replayKey}`} cue={previewCue}
-              previousCue={!hasOwnCaption && motionConfig.pageLayout === 'stack' ? STYLE_PREVIEW_SAMPLE : undefined}
-              config={motionConfig} playing={animating} />
-          </div>
+        <div className="caption-look-player" data-headline={motionConfig.style === 'st-headline-stack'}>
+          <CaptionMotionPreview key={`${previewCue.id}_${replayKey}`} cue={previewCue}
+            previousCue={!hasOwnCaption && motionConfig.pageLayout === 'stack' ? STYLE_PREVIEW_SAMPLE : undefined}
+            config={motionConfig} playing={animating}
+            onScrub={motionConfig.style === 'st-headline-stack' ? () => setAnimating(false) : undefined} />
           <div className="caption-look-transport">
             <span>{hasOwnCaption ? 'Your caption' : 'Sample caption'}</span>
             <div className="caption-look-actions">
@@ -685,7 +738,7 @@ export function StylePanel({
             </div>
           </div>
           <div className="caption-look-advanced">
-            <div className="caption-look-advanced-row">
+            {!headlineStyle && <div className="caption-look-advanced-row">
               <Label htmlFor="spotlight-auto-switch" className="text-xs font-medium cursor-pointer">
                 Auto Spotlight
               </Label>
@@ -697,7 +750,7 @@ export function StylePanel({
                   updateStyle({ ...displayedConfig, spotlightAuto: Boolean(checked) })
                 }
               />
-            </div>
+            </div>}
 
             {!headlineStyle && <div className="caption-look-advanced-row">
               <div>
