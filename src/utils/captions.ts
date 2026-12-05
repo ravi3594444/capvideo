@@ -786,6 +786,10 @@ export function resolveEffectiveReveal(config: StyleConfig): RevealMode {
   return CAPTION_STYLE_CATALOG.find((s) => s.id === config.style)?.defaultReveal ?? 'karaoke';
 }
 
+export function usesSubjectCaptionOutline(config: StyleConfig): boolean {
+  return config.style === 'st-behind-subject' && resolveEffectiveReveal(config) === 'spotlight';
+}
+
 function readableCaptionMotion(style: CaptionStyle, effect: EntranceEffect): CaptionMotion {
   if (effect === 'scramble') return 'typewriter';
   if (effect === 'glitch') return style === 'st-typewriter' ? 'typewriter' : 'fadeIn';

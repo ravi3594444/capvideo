@@ -16,6 +16,7 @@ import {
   prepareCaptionRenderCues,
   resolveEffectiveEffect,
   resolveEffectiveReveal,
+  usesSubjectCaptionOutline,
   type AspectRatio,
   type CaptionCue,
   type StyleConfig,
@@ -155,13 +156,16 @@ export async function exportBurnedInWebM(
   }
   if (playbackInterrupted()) throw new Error('Video export stopped because the clip was closed or changed.');
 
+  const renderCaptions = prepareCaptionRenderCues(captions, styleConfig);
   const maximumDimension = Math.max(width, height);
   let foreground: {
     mask: ReturnType<typeof import('./subjectMask').createSubjectMask>;
     ctx: CanvasRenderingContext2D;
     source: CanvasRenderingContext2D;
   } | undefined;
-  if (styleConfig.style === 'st-behind-subject') {
+  if (styleConfig.style === 'st-behind-subject' && renderCaptions.some(cue =>
+    cue.start < trimEnd && cue.end > trimStart && cue.text.trim(),
+  )) {
     try {
       const { createSubjectMask, loadSubjectMask } = await import('./subjectMask');
       await loadSubjectMask();
@@ -277,8 +281,8 @@ export async function exportBurnedInWebM(
   const effectiveReveal = resolveEffectiveReveal(styleConfig);
   const effectiveEffect = resolveEffectiveEffect(styleConfig);
   const spotlightAuto = styleConfig.spotlightAuto ?? true;
+  const depthOutline = Boolean(foreground) && usesSubjectCaptionOutline(styleConfig);
   const headlineStack = styleConfig.style === 'st-headline-stack';
-  const renderCaptions = prepareCaptionRenderCues(captions, styleConfig);
   const pageLayout = headlineStack ? 'replace' : styleConfig.pageLayout ?? 'replace';
   const wordGap = clampWordSpacing(styleConfig.wordSpacing);
   const containerSpec = getCaptionContainerSpec(styleConfig.style, effectiveEffect, styleConfig.accentColor);
@@ -300,9 +304,14 @@ export async function exportBurnedInWebM(
     return layout;
   };
 
-  let animation = 0;
+  const useVideoFrameClock = Boolean(foreground)
+    && typeof video.requestVideoFrameCallback === 'function'
+    && typeof video.cancelVideoFrameCallback === 'function';
+  let animation: number | undefined;
+  let videoFrame: number | undefined;
   let timer: number | undefined;
   let stopped = false;
+  let rendering = false;
   let failExport: (error: Error) => void;
   const renderFrame = (source: HTMLCanvasElement | HTMLVideoElement, currentTime: number, cue: CaptionCue | null) => {
     const vw = 'videoWidth' in source ? source.videoWidth : source.width;
@@ -429,7 +438,7 @@ export async function exportBurnedInWebM(
           }
           const wordPadding = headlineStack ? HEADLINE_WORD_PADDING : CAPTION_LAYOUT.wordPadding;
           const paintedWidth = ctx.measureText(spec.displayText).width + 2 * wordPadding * px;
-          if (foreground || captionLayer) {
+          if (depthOutline || captionLayer) {
             outlines.push({ transform: ctx.getTransform(), font: ctx.font, px, opacity: spec.opacity,
               text: spec.displayText, wipe: spec.wipe, width: paintedWidth });
           }
@@ -479,24 +488,58 @@ export async function exportBurnedInWebM(
     };
     if (foreground && cue && foreground.mask.drawForeground(foreground.ctx, source, width, height)) {
       videoContext.drawImage(foreground.ctx.canvas, 0, 0);
-      drawOutlines(CAPTION_DEPTH_OUTLINE);
+      if (depthOutline) drawOutlines(CAPTION_DEPTH_OUTLINE);
     }
     if (captionLayer) drawOutlines(CAPTION_DIFFERENCE_OUTLINE);
   };
 
+  const reachedTrimEnd = () => video.currentTime >= trimEnd || video.ended;
+  const finishRecording = () => {
+    video.pause();
+    // Keep the final in-range frame if masking is still in progress at the trim end.
+    if (!rendering && recorder.state !== 'inactive') recorder.stop();
+  };
+  const cancelScheduledFrame = () => {
+    if (animation !== undefined) cancelAnimationFrame(animation);
+    if (videoFrame !== undefined) video.cancelVideoFrameCallback(videoFrame);
+    animation = undefined;
+    videoFrame = undefined;
+  };
+  const scheduleFrame = () => {
+    if (stopped || video.paused) return;
+    const renderNext = (time: number) => {
+      cancelScheduledFrame();
+      void drawFrame(time);
+    };
+    if (useVideoFrameClock) {
+      videoFrame = video.requestVideoFrameCallback((_now, { mediaTime }) => renderNext(mediaTime));
+      // Video presentation may be throttled while the export panel is in view.
+      animation = requestAnimationFrame(() => {
+        animation = requestAnimationFrame(() => renderNext(video.currentTime));
+      });
+    } else {
+      animation = requestAnimationFrame(() => renderNext(video.currentTime));
+    }
+  };
   let lastFrameTime = trimStart;
-  const drawFrame = async () => {
+  async function drawFrame(time: number) {
+    if (stopped) return;
     if (playbackInterrupted()) {
       failExport(new Error('Video export stopped because the clip was closed or changed.'));
       return;
     }
-    const time = video.currentTime;
-    if (time >= trimEnd || video.ended) {
-      if (recorder.state !== 'inactive') recorder.stop();
+    if (time >= trimEnd) {
+      finishRecording();
+      return;
+    }
+    if (time < trimStart - 0.005) {
+      scheduleFrame();
       return;
     }
     if (!foreground || time - lastFrameTime >= 1 / 32) {
-      const cue = findActiveCaption(renderCaptions, time);
+      const activeCue = findActiveCaption(renderCaptions, time);
+      const cue = activeCue?.text.trim() ? activeCue : null;
+      rendering = true;
       try {
         let source: HTMLCanvasElement | HTMLVideoElement = video;
         if (foreground && cue) {
@@ -504,6 +547,10 @@ export async function exportBurnedInWebM(
           source = snapshotVideo(video, foreground.source, maximumDimension);
           await foreground.mask.update(source);
           if (stopped) return;
+          if (playbackInterrupted()) {
+            failExport(new Error('Video export stopped because the clip was closed or changed.'));
+            return;
+          }
         }
         renderFrame(source, time, cue);
         lastFrameTime = time;
@@ -511,17 +558,16 @@ export async function exportBurnedInWebM(
         failExport(new Error(foreground ? 'Person masking failed during export. Try another browser or caption style.'
           : 'Could not render video for export. Try downloading again.'));
         return;
+      } finally {
+        rendering = false;
       }
     }
     const len = trimEnd - trimStart;
     onProgress(len > 0 ? Math.max(0, Math.min(100, ((time - trimStart) / len) * 100)) : 0);
 
-    if (video.currentTime >= trimEnd || video.ended) {
-      if (recorder.state !== 'inactive') recorder.stop();
-    } else if (!video.paused) {
-      animation = requestAnimationFrame(drawFrame);
-    }
-  };
+    if (reachedTrimEnd()) finishRecording();
+    else scheduleFrame();
+  }
 
   const prevMuted = video.muted;
   if (usedAiVoice && replaceOriginalAudio) {
@@ -532,7 +578,7 @@ export async function exportBurnedInWebM(
     let settled = false;
     const cleanup = () => {
       stopped = true;
-      cancelAnimationFrame(animation);
+      cancelScheduledFrame();
       window.clearInterval(timer);
       foreground?.mask.clear();
       releaseRecordingSources();
@@ -578,13 +624,12 @@ export async function exportBurnedInWebM(
         }
         recorder.start(250);
         renderFrame(foreground?.source.canvas ?? video, trimStart, findActiveCaption(renderCaptions, trimStart));
-        animation = requestAnimationFrame(drawFrame);
+        scheduleFrame();
         timer = window.setInterval(() => {
           if (playbackInterrupted()) {
             failExport(new Error('Video export stopped because the clip was closed or changed.'));
-          } else if (video.currentTime >= trimEnd || video.ended) {
-            window.clearInterval(timer);
-            if (recorder.state !== 'inactive') recorder.stop();
+          } else if (reachedTrimEnd()) {
+            finishRecording();
           } else if (video.paused) {
             failExport(new Error('Playback paused during export. Try downloading again.'));
           }

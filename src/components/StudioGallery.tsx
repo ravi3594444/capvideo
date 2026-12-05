@@ -2,7 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { ArrowDownRight, ArrowRight, ChevronDown, ChevronLeft, ChevronRight, FileVideo, FolderOpen, Pause, Play, Plus, Volume2, VolumeX } from 'lucide-react';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { findActiveCaption, findPreviousCaption, getCaptionLookPreviewTime, prepareCaptionRenderCues, type CaptionCue, type StyleConfig } from '../utils/captions';
+import { findActiveCaption, findPreviousCaption, getCaptionLookPreviewTime, prepareCaptionRenderCues, usesSubjectCaptionOutline, type CaptionCue, type StyleConfig } from '../utils/captions';
 import type { StudioDraft } from '../utils/draftStorage';
 import { DEMO_CLIPS, type DemoClip } from '../utils/sampleClip';
 import { CaptionOverlay } from './CaptionOverlay';
@@ -23,6 +23,7 @@ const compactGalleryQuery = '(max-width: 759px)';
 const styleSampleDuration = 2.3;
 const maxPreviewTextLength = 96;
 const earlierSample: CaptionCue = { id: 'gallery-sample-lead', start: -1.2, end: -0.09, text: 'Start with an idea.' };
+const depthDemoClip = DEMO_CLIPS.find(clip => clip.id === 'podcast') ?? DEMO_CLIPS[0];
 
 function makeStyleSample(template: GalleryTemplate): CaptionCue {
   const opening = galleryPreviewCues[0];
@@ -309,7 +310,7 @@ function GalleryVideoPreview({ template, clip, reducedMotion, previewText, onUse
         ))}
       </div>
       <div className="gallery-preview-details">
-        <p>{behindSubject && !clip.subject ? 'Previewing the title over a close-up.' : template.description}</p>
+        <p>{behindSubject && !clip.subject ? 'No person in this clip. Captions are in front.' : template.description}</p>
         {clip.credit && <small className="gallery-preview-credit">
           <a href={clip.credit.url} target="_blank" rel="noreferrer">{clip.credit.label}</a>
           {' · '}
@@ -340,6 +341,7 @@ export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, o
   const [category, setCategory] = useState<(typeof categories)[number]['id']>('all');
   const [selected, setSelected] = useState(galleryTemplates[0]);
   const [clip, setClip] = useState(DEMO_CLIPS[0]);
+  const choseClip = useRef(false);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
   const [textInput, setTextInput] = useState('');
   const previewText = textInput.trim().replace(/\s+/gu, ' ');
@@ -349,18 +351,27 @@ export function StudioGallery({ currentDraft, recentDrafts, onBlank, onResume, o
   const reducedMotion = useMediaMatch(reduceMotionQuery);
   const compact = useMediaMatch(compactGalleryQuery);
   const templates = category === 'all' ? galleryTemplates : galleryTemplates.filter(template => template.category === category);
+  const selectLook = useCallback((template: GalleryTemplate) => {
+    setSelected(template);
+    if (!choseClip.current && template.style.style === 'st-behind-subject' && !usesSubjectCaptionOutline(template.style)) {
+      setClip(current => current === DEMO_CLIPS[0] ? depthDemoClip : current);
+    }
+  }, []);
   const stepTemplate = (direction: -1 | 1) => {
     const index = templates.indexOf(selected);
-    setSelected(templates[(index + direction + templates.length) % templates.length]);
+    selectLook(templates[(index + direction + templates.length) % templates.length]);
   };
   const applySelected = () => onTemplate(selected.title, selected.style);
   const selectTemplate = useCallback((template: GalleryTemplate) => {
-    setSelected(template);
+    selectLook(template);
     if (compact) setShowMobilePreview(true);
-  }, [compact]);
+  }, [compact, selectLook]);
   const preview = (
     <div className="min-w-0">
-      <GalleryClipPicker clip={clip} onChange={setClip} />
+      <GalleryClipPicker clip={clip} onChange={nextClip => {
+        choseClip.current = true;
+        setClip(nextClip);
+      }} />
       <GalleryVideoPreview key={clip.id} template={selected} clip={clip} reducedMotion={reducedMotion} previewText={previewText} onUse={applySelected} />
     </div>
   );

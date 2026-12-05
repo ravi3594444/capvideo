@@ -14,6 +14,7 @@ import {
   isNegativeEmphasisWord,
   resolveEffectiveEffect,
   resolveEffectiveReveal,
+  usesSubjectCaptionOutline,
   type CaptionCue,
   type StyleConfig,
 } from '../utils/captions';
@@ -257,7 +258,7 @@ export function CaptionOverlay({ cue, previousCue, currentTime, config, onEdit, 
       >
         {renderCaption()}
       </span>
-      {subjectOutline && config.style === 'st-behind-subject' && (
+      {subjectOutline && usesSubjectCaptionOutline(config) && (
         <span className={`${overlayClass} cap-depth-outline`} aria-hidden="true" style={{ ...overlayStyle, mixBlendMode: undefined }}>
           {renderCaption(CAPTION_DEPTH_OUTLINE)}
         </span>

@@ -387,6 +387,8 @@ textarea {
   z-index: 1;
 }
 
+.caption-subject-foreground:not([data-mask-status="ready"]) { visibility: hidden; }
+
 .cap-depth-outline {
   z-index: 2;
   visibility: hidden;
@@ -412,5 +414,7 @@ textarea {
   z-index: 3;
   pointer-events: none;
 }
+
+.gallery-preview-frame > .caption-subject-status { top: auto; bottom: .5rem; }
 
 .gallery-preview-play { z-index: 3; }
